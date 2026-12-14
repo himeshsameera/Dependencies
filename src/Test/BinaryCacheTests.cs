@@ -51,4 +51,21 @@ public class BinaryCacheTests
     {
         Assert.That(cache.GetBinary(Path.Combine(cacheDirectory, "missing.dll")), Is.Null);
     }
+
+    [TestCase("api-ms-win-core-file-l1-2-0.dll", true)]
+    [TestCase("ext-ms-win-oobe-query-l1-1-0.dll", true)]
+    [TestCase("API-MS-WIN-CORE-FILE-L1-2-0.DLL", true)]
+    [TestCase("api-ms-win-core-file-l1-2-0", true)]
+    [TestCase("kernel32.dll", false)]
+    [TestCase("HvsiFileTrust.dll", false)]
+    [TestCase("apiary.dll", false)]
+    [TestCase("ext.dll", false)]
+    [TestCase("api-client.dll", false)]
+    [TestCase("ext-plugin.dll", false)]
+    [TestCase("", false)]
+    [TestCase(null, false)]
+    public void IsApiSetContractNameReturnsExpected(string moduleName, bool expected)
+    {
+        Assert.That(BinaryCache.IsApiSetContractName(moduleName), Is.EqualTo(expected));
+    }
 }

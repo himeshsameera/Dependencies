@@ -95,6 +95,9 @@ public abstract class BinaryCache
     {
         Tuple<ModuleSearchStrategy, string> ResolvedFilepath;
 
+        // Remember whether the original module name is an ApiSet contract, before any host substitution below.
+        bool IsApiSetContract = IsApiSetContractName(ModuleName);
+
         // if no extension is used, assume a .dll
         if (Path.GetExtension(ModuleName) == String.Empty)
         {
@@ -113,6 +116,16 @@ public abstract class BinaryCache
         ModuleSearchStrategy ModuleLocation = ResolvedFilepath.Item1;
         if (!string.IsNullOrEmpty(ApiSetName) /*&& (ResolvedFilepath.Item2 != null)*/)
             ModuleLocation = ModuleSearchStrategy.ApiSetSchema;
+        else if (IsApiSetContract && (ResolvedFilepath.Item1 == ModuleSearchStrategy.NOT_FOUND)
+            && ShouldClassifyAsApiSetSchema(ModuleName))
+        {
+            // Issue #29: an unresolved ApiSet contract known to the schema is a virtual OS
+            // contract with no backing file, so it must not be reported as NOT_FOUND. The
+            // same applies when the schema is empty/unavailable (GetAll().Count == 0), where
+            // every lookup fails. If the schema is loaded and the contract is unknown, it is
+            // genuinely absent (e.g. UCRT contracts on old Windows), so keep NOT_FOUND.
+            ModuleLocation = ModuleSearchStrategy.ApiSetSchema;
+        }
 
         //
         PE ResolvedModule = null;
@@ -168,6 +181,47 @@ public abstract class BinaryCache
 
     private static ApiSetSchema ApiSetmapCache = Phlib.GetApiSetSchema();
 
+    public static bool IsApiSetContractName(string ModuleName)
+    {
+        if (string.IsNullOrEmpty(ModuleName))
+            return false;
+
+        string FileName;
+        string Extension;
+        try
+        {
+            FileName = Path.GetFileName(ModuleName);
+            if (string.IsNullOrEmpty(FileName))
+                return false;
+
+            bool HasApiSetPrefix = FileName.StartsWith("api-ms-", StringComparison.OrdinalIgnoreCase)
+                || FileName.StartsWith("ext-ms-", StringComparison.OrdinalIgnoreCase);
+            if (!HasApiSetPrefix)
+                return false;
+
+            Extension = Path.GetExtension(FileName);
+        }
+        catch (ArgumentException)
+        {
+            // Invalid path characters can make Path.GetFileName/GetExtension throw.
+            return false;
+        }
+
+        return string.IsNullOrEmpty(Extension)
+            || Extension.Equals(".dll", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool ShouldClassifyAsApiSetSchema(string ModuleName)
+    {
+        // The schema is empty/unavailable (issue #29): every contract lookup fails.
+        if (ApiSetmapCache.GetAll().Count == 0)
+            return true;
+
+        // Known to the schema, even if it has no host targets.
+        string ContractName = Path.GetFileNameWithoutExtension(ModuleName);
+        return ApiSetmapCache.Lookup(ContractName) != null;
+    }
+
     /// <summary>
     /// Attempt to query the HostDll pointed by the Apiset contract.
     /// </summary>
@@ -176,7 +230,7 @@ public abstract class BinaryCache
     public static string LookupApiSetLibrary(string ImportDllName)
     {
         // Look for api set target
-        if (!ImportDllName.StartsWith("api-", StringComparison.CurrentCultureIgnoreCase) && !ImportDllName.StartsWith("ext-", StringComparison.CurrentCultureIgnoreCase))
+        if (!IsApiSetContractName(ImportDllName))
             return "";
 
 
