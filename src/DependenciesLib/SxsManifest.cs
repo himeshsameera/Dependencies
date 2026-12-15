@@ -4,9 +4,11 @@ using System.Collections.Generic;
 using System.Xml;
 using System.Xml.Linq;
 using System.IO;
+using System.Text;
 using System.Text.RegularExpressions;
 
 using Dependencies.ClrPh;
+using LibSxS.Delta;
 
 namespace Dependencies;
 
@@ -107,7 +109,7 @@ public class SxsManifest
             return EntriesFromElement;
         }
 
-        string TargetDllPath = Path.Combine(Folder, String.Format("{0:s}.dll", AssemblyName));
+        string TargetDllPath = Path.Combine(Folder, string.Format("{0:s}.dll", AssemblyName));
         if (File.Exists(TargetDllPath))
         {
             var Name = System.IO.Path.GetFileName(TargetDllPath);
@@ -184,7 +186,7 @@ public class SxsManifest
                     // "{name}.local" local sxs directory hijack ( really used for UAC bypasses )
                     if (ExecutableName != "")
                     {
-                        string LocalSxsDir = Path.Combine(Folder, String.Format("{0:s}.local", ExecutableName));
+                        string LocalSxsDir = Path.Combine(Folder, string.Format("{0:s}.local", ExecutableName));
                         string MatchingLocalSxsDir = Path.Combine(LocalSxsDir, sxsName);
 
                         if (Directory.Exists(LocalSxsDir) && Directory.Exists(MatchingLocalSxsDir))
@@ -209,7 +211,7 @@ public class SxsManifest
 
         // 2. \\<appdir>\<assemblyname>.manifest
         // find manifest with same assembly name in same directory
-        TargetSxsManifestPath = Path.Combine(Folder, String.Format("{0:s}.manifest", SxsManifestName));
+        TargetSxsManifestPath = Path.Combine(Folder, string.Format("{0:s}.manifest", SxsManifestName));
         if (File.Exists(TargetSxsManifestPath))
         {
             return ExtractDependenciesFromSxsManifestFile(TargetSxsManifestPath, Folder, ExecutableName, ProcessorArch);
@@ -226,7 +228,7 @@ public class SxsManifest
 
         // 4. \<appdir>\<assemblyname>\<assemblyname>.manifest
         // find manifest in sub directory
-        TargetSxsManifestPath = Path.Combine(SxsManifestDir, String.Format("{0:s}.manifest", SxsManifestName));
+        TargetSxsManifestPath = Path.Combine(SxsManifestDir, string.Format("{0:s}.manifest", SxsManifestName));
         if (Directory.Exists(SxsManifestDir) && File.Exists(TargetSxsManifestPath))
         {
             return ExtractDependenciesFromSxsManifestFile(TargetSxsManifestPath, SxsManifestDir, ExecutableName, ProcessorArch);
@@ -302,58 +304,41 @@ public class SxsManifest
         return AdditionnalDependencies;
     }
 
+    public static string ReadManifest(Stream stream)
+    {
+        // LibSxS rewrites some uncompressed XML, so only pass it DCM v1 manifests.
+        bool isDcm = stream.ReadByte() == 'D' && stream.ReadByte() == 'C' &&
+                     stream.ReadByte() == 'M' && stream.ReadByte() == 1;
+        stream.Position = 0;
+
+        using var decompressed = isDcm ? DeltaAPI.LoadManifest(stream) : null;
+        using var reader = new StreamReader(decompressed ?? stream, Encoding.UTF8, true, 1024, leaveOpen: true);
+        return reader.ReadToEnd();
+    }
+
     public static XDocument ParseSxsManifest(System.IO.Stream ManifestStream)
     {
-        XDocument XmlManifest = null;
-        // Hardcode namespaces for manifests since they are no always specified in the embedded manifests.
+        XNamespace assemblyV3 = "urn:schemas-microsoft-com:asm.v3";
         XmlNamespaceManager nsmgr = new XmlNamespaceManager(new NameTable());
-        nsmgr.AddNamespace(String.Empty, "urn:schemas-microsoft-com:asm.v1"); //default namespace : manifest V1
-        nsmgr.AddNamespace("asmv3", "urn:schemas-microsoft-com:asm.v3");      // sometimes missing from manifests : V3
-        nsmgr.AddNamespace("asmv3", "http://schemas.microsoft.com/SMI/2005/WindowsSettings");      // sometimes missing from manifests : V3
+        nsmgr.AddNamespace(string.Empty, "urn:schemas-microsoft-com:asm.v1");
+        nsmgr.AddNamespace("asmv3", assemblyV3.NamespaceName);
         XmlParserContext context = new XmlParserContext(null, nsmgr, null, XmlSpace.Preserve);
 
-        Stream textStream;
+        string manifest = Regex.Replace(ReadManifest(ManifestStream), "\"\"([\\w.]*)\"\"", "\"$1\"") // Remove double quotes. Example: name=""Example"" => name="Example"
+            // Replace SXS macros with default values to avoid XmlTextReader errors.
+            .Replace("SXS_PROCESSOR_ARCHITECTURE", "\"amd64\"")
+            .Replace("SXS_ASSEMBLY_VERSION", "\"\"")
+            .Replace("SXS_ASSEMBLY_NAME", "\"\"")
+            // Remove leading whitespace
+            .TrimStart();
 
-        byte[] tryDCM = new byte[WcpExConstants.DCMHeader.Count];
-        ManifestStream.Read(tryDCM, 0, tryDCM.Length);
-        ManifestStream.Seek(0, SeekOrigin.Begin);
-        if (WcpExConstants.DCMHeader.SequenceEqual(tryDCM))
+        using var xmlReader = new XmlTextReader(manifest, XmlNodeType.Document, context);
+        var XmlManifest = XDocument.Load(xmlReader);
+
+        // XDocument drops parser-context declarations. Keep the inferred prefix so an asmv3 element can declare a different default namespace for its children.
+        if (XmlManifest.Descendants().Any(element => element.Name.Namespace == assemblyV3 && element.GetDefaultNamespace() != assemblyV3 && element.GetPrefixOfNamespace(assemblyV3) == null))
         {
-            var orgStream = new MemoryStream();
-            ManifestStream.CopyTo(orgStream);
-            var decompressed = WcpEx.DecompressManifest(orgStream.ToArray());
-            textStream = new MemoryStream(decompressed);
-        }
-        else
-        {
-            textStream = ManifestStream;
-        }
-
-        using (StreamReader xStream = new StreamReader(textStream))
-        {
-            // Trim double quotes in manifest attributes
-            // Example :
-            //      * Before : <assemblyIdentity name=""Microsoft.Windows.Shell.DevicePairingFolder"" processorArchitecture=""amd64"" version=""5.1.0.0"" type="win32" />
-            //      * After  : <assemblyIdentity name="Microsoft.Windows.Shell.DevicePairingFolder" processorArchitecture="amd64" version="5.1.0.0" type="win32" />
-
-            string PeManifest = xStream.ReadToEnd();
-            PeManifest = new Regex("\\\"\\\"([\\w\\d\\.]*)\\\"\\\"").Replace(PeManifest, "\"$1\""); // Regex magic here
-
-            // some manifests have "macros" that break xml parsing
-            PeManifest = new Regex("SXS_PROCESSOR_ARCHITECTURE").Replace(PeManifest, "\"amd64\"");
-            PeManifest = new Regex("SXS_ASSEMBLY_VERSION").Replace(PeManifest, "\"\"");
-            PeManifest = new Regex("SXS_ASSEMBLY_NAME").Replace(PeManifest, "\"\"");
-
-            // Remove blank lines
-            PeManifest = Regex.Replace(PeManifest, @"^\s+$[\r\n]*", string.Empty, RegexOptions.Multiline);
-
-            // Remove leading whitespaces
-            PeManifest = PeManifest.TrimStart();
-
-            using (XmlTextReader xReader = new XmlTextReader(PeManifest, XmlNodeType.Document, context))
-            {
-                XmlManifest = XDocument.Load(xReader);
-            }
+            XmlManifest.Root.SetAttributeValue(XNamespace.Xmlns + "asmv3", assemblyV3.NamespaceName);
         }
 
         return XmlManifest;
@@ -368,7 +353,7 @@ public class SxsManifest
         string RootPeFilename = Path.GetFileName(Pe.Filepath);
 
         // Look for overriding manifest file (named "{$name}.manifest)
-        string OverridingManifest = String.Format("{0:s}.manifest", Pe.Filepath);
+        string OverridingManifest = string.Format("{0:s}.manifest", Pe.Filepath);
         if (File.Exists(OverridingManifest))
         {
             try
@@ -393,8 +378,8 @@ public class SxsManifest
             return Entries;
 
 
-        byte[] RawManifest = System.Text.Encoding.UTF8.GetBytes(PeManifest);
-        System.IO.Stream ManifestStream = new System.IO.MemoryStream(RawManifest);
+        byte[] RawManifest = Encoding.UTF8.GetBytes(PeManifest);
+        using var ManifestStream = new MemoryStream(RawManifest);
 
         Entries = ExtractDependenciesFromSxsManifest(
             ManifestStream,

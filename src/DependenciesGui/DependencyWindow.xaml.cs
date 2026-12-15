@@ -167,7 +167,7 @@ public class EnumToStringUsingDescription : TypeConverter
 
     public override bool CanConvertTo(ITypeDescriptorContext context, Type destinationType)
     {
-        return (destinationType.Equals(typeof(String)));
+        return destinationType.Equals(typeof(string));
     }
 
     public override object ConvertFrom(ITypeDescriptorContext context, System.Globalization.CultureInfo culture, object value)
@@ -177,7 +177,7 @@ public class EnumToStringUsingDescription : TypeConverter
 
     public override object ConvertTo(ITypeDescriptorContext context, System.Globalization.CultureInfo culture, object value, Type destinationType)
     {
-        if (!destinationType.Equals(typeof(String)))
+        if (!destinationType.Equals(typeof(string)))
         {
             throw new ArgumentException("Can only convert to string.", "destinationType");
         }
@@ -472,7 +472,7 @@ public partial class DependencyWindow : TabItem
     public List<string> CustomSearchFolders;
 
     #region PublicAPI
-    public DependencyWindow(String Filename, List<string> CustomSearchFolders = null)
+    public DependencyWindow(string Filename, List<string> CustomSearchFolders = null)
     {
         InitializeComponent();
 
@@ -495,7 +495,7 @@ public partial class DependencyWindow : TabItem
         if (!NativeFile.Exists(this.Filename))
         {
             MessageBox.Show(
-                String.Format("{0:s} is not present on the disk", this.Filename),
+                string.Format("{0:s} is not present on the disk", this.Filename),
                 "Invalid PE",
                 MessageBoxButton.OK
             );
@@ -507,7 +507,7 @@ public partial class DependencyWindow : TabItem
         if (this.Pe == null || !this.Pe.LoadSuccessful)
         {
             MessageBox.Show(
-                String.Format("{0:s} is not a valid PE-COFF file", this.Filename),
+                string.Format("{0:s} is not a valid PE-COFF file", this.Filename),
                 "Invalid PE",
                 MessageBoxButton.OK
             );
@@ -625,8 +625,8 @@ public partial class DependencyWindow : TabItem
 
     private void TriggerWarningOnAppvIsvImports(string DllImportName)
     {
-        if (String.Compare(DllImportName, "AppvIsvSubsystems32.dll", StringComparison.OrdinalIgnoreCase) == 0 ||
-                String.Compare(DllImportName, "AppvIsvSubsystems64.dll", StringComparison.OrdinalIgnoreCase) == 0)
+        if (string.Compare(DllImportName, "AppvIsvSubsystems32.dll", StringComparison.OrdinalIgnoreCase) == 0 ||
+                string.Compare(DllImportName, "AppvIsvSubsystems64.dll", StringComparison.OrdinalIgnoreCase) == 0)
         {
             if (!this._DisplayWarning)
             {
@@ -664,7 +664,7 @@ public partial class DependencyWindow : TabItem
         localKey = localKey.OpenSubKey(AppInitRegistryKey);
         int LoadAppInitDlls = (int)localKey.GetValue("LoadAppInit_DLLs", 0);
         string AppInitDlls = (string)localKey.GetValue("AppInit_DLLs", "");
-        if (LoadAppInitDlls == 0 || String.IsNullOrEmpty(AppInitDlls))
+        if (LoadAppInitDlls == 0 || string.IsNullOrEmpty(AppInitDlls))
         {
             return;
         }
@@ -733,7 +733,7 @@ public partial class DependencyWindow : TabItem
         catch (BadImageFormatException)
         {
             MessageBoxResult result = MessageBox.Show(
-                    String.Format("Cecil could not correctly parse {0:s}, which can happens on .NET Core executables. CLR imports will be not shown", AnalyzedPe.Filepath),
+                    string.Format("Cecil could not correctly parse {0:s}, which can happens on .NET Core executables. CLR imports will be not shown", AnalyzedPe.Filepath),
                     "CLR parsing fail"
             );
 
@@ -1132,7 +1132,7 @@ public partial class DependencyWindow : TabItem
         if (SelectedModule.HasErrors)
         {
             // TODO : do a proper refresh instead of asking the user to do it
-            System.Windows.MessageBox.Show(String.Format("We could not find {0:s} file on the disk anymore, please fix this problem and refresh the window via F5", SelectedModule.Filepath));
+            System.Windows.MessageBox.Show(string.Format("We could not find {0:s} file on the disk anymore, please fix this problem and refresh the window via F5", SelectedModule.Filepath));
         }
 
         // Root Item : no parent
@@ -1281,7 +1281,7 @@ public partial class DependencyWindow : TabItem
     private void DoFindModuleInList_Executed(object sender, ExecutedRoutedEventArgs e)
     {
         ModuleTreeViewItem Source = e.Source as ModuleTreeViewItem;
-        String SelectedModuleName = Source.GetTreeNodeHeaderName(Dependencies.Properties.Settings.Default.FullPath);
+        var SelectedModuleName = Source.GetTreeNodeHeaderName(Dependencies.Properties.Settings.Default.FullPath);
 
         foreach (DisplayModuleInfo item in this.ModulesList.Items)
         {
@@ -1382,7 +1382,7 @@ public partial class DependencyWindow : TabItem
 
         Process OtherDependenciesProcess = new Process();
         OtherDependenciesProcess.StartInfo.FileName = System.Windows.Forms.Application.ExecutablePath;
-        OtherDependenciesProcess.StartInfo.Arguments = String.Format("\"{0:s}\"", selectedModuleFilePath);
+        OtherDependenciesProcess.StartInfo.Arguments = string.Format("\"{0:s}\"", selectedModuleFilePath);
         OtherDependenciesProcess.Start();
     }
 

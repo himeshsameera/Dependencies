@@ -51,14 +51,14 @@ public partial class DependencyExportList : DependencyCustomListView
             selectedExports.Add((import as DisplayPeExport));
         }
 
-        string SelectedValues = String.Join("\n", selectedExports.Select(exp => exp.ToString()));
+        string SelectedValues = string.Join("\n", selectedExports.Select(exp => exp.ToString()));
 
         Clipboard.Clear();
 
         // sometimes another process has "opened" the clipboard, so we need to wait for it
         try
         {
-            Clipboard.SetText((string)SelectedValues, TextDataFormat.Text);
+            Clipboard.SetText(SelectedValues, TextDataFormat.Text);
             return;
         }
         catch { }

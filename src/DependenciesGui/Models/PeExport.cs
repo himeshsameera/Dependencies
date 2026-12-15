@@ -36,14 +36,14 @@ public class DisplayPeExport : SettingBindingHandler
     public override string ToString()
     {
         List<string> members = new List<string>() {
-            String.Format("{0} (0x{0:x04})", Ordinal),
-            Hint != 0 ? String.Format("{0} (0x{0:x08})", Hint) : "N/A",
+            string.Format("{0} (0x{0:x04})", Ordinal),
+            Hint != 0 ? string.Format("{0} (0x{0:x08})", Hint) : "N/A",
             Name,
             VirtualAddress,
             Demangler
         };
 
-        return String.Join(", ", members.ToArray());
+        return string.Join(", ", members.ToArray());
     }
 
     public string IconUri
@@ -96,7 +96,7 @@ public class DisplayPeExport : SettingBindingHandler
         {
             if (PeInfo.forwardedExport)
                 return PeInfo.ForwardName;
-            return String.Format("0x{0:x8}", PeInfo.virtualAddress);
+            return string.Format("0x{0:x8}", PeInfo.virtualAddress);
         }
     }
 
@@ -108,7 +108,7 @@ public class DisplayPeExport : SettingBindingHandler
     protected string GetDisplayName(bool Undecorate)
     {
         if (PeInfo.exportByOrdinal)
-            return String.Format("Ordinal_{0:d}", PeInfo.ordinal);
+            return string.Format("Ordinal_{0:d}", PeInfo.ordinal);
 
 
         if ((Undecorate) && (PeInfo.UndecoratedName.Length > 0))

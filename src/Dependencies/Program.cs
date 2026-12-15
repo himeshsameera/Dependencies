@@ -5,7 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Diagnostics;
 
-using NDesk.Options;
+using Mono.Options;
 using Newtonsoft.Json;
 using Dependencies.ClrPh;
 using Mono.Cecil;
@@ -32,7 +32,7 @@ class NtKnownDlls : IPrettyPrintable
     {
         Console.WriteLine("[-] 64-bit KnownDlls : ");
 
-        foreach (String KnownDll in this.x64)
+        foreach (var KnownDll in this.x64)
         {
             string System32Folder = Environment.GetFolderPath(Environment.SpecialFolder.System);
             Console.WriteLine("  {0:s}\\{1:s}", System32Folder, KnownDll);
@@ -42,7 +42,7 @@ class NtKnownDlls : IPrettyPrintable
 
         Console.WriteLine("[-] 32-bit KnownDlls : ");
 
-        foreach (String KnownDll in this.x86)
+        foreach (var KnownDll in this.x86)
         {
             string SysWow64Folder = Environment.GetFolderPath(Environment.SpecialFolder.SystemX86);
             Console.WriteLine("  {0:s}\\{1:s}", SysWow64Folder, KnownDll);
@@ -52,8 +52,8 @@ class NtKnownDlls : IPrettyPrintable
         Console.WriteLine("");
     }
 
-    public List<String> x64;
-    public List<String> x86;
+    public List<string> x64;
+    public List<string> x86;
 }
 
 /// <summary>
@@ -79,7 +79,7 @@ class NtApiSet : IPrettyPrintable
         {
             ApiSetTarget ApiSetImpl = ApiSetEntry.Value;
             string ApiSetName = ApiSetEntry.Key;
-            string ApiSetImplStr = (ApiSetImpl.Count > 0) ? String.Join(",", ApiSetImpl.ToArray()) : "";
+            string ApiSetImplStr = (ApiSetImpl.Count > 0) ? string.Join(",", ApiSetImpl.ToArray()) : "";
 
             Console.WriteLine("{0:s} -> [ {1:s} ]", ApiSetName, ApiSetImplStr);
         }
@@ -737,10 +737,8 @@ class Program
 
     public static void DecompressManifest(string filename)
     {
-        var indata = File.ReadAllBytes(filename);
-        var outdata = WcpEx.DecompressManifest(indata);
-        string xml = System.Text.Encoding.UTF8.GetString(outdata);
-        Console.WriteLine(xml);
+        using var stream = File.OpenRead(filename);
+        Console.WriteLine(SxsManifest.ReadManifest(stream));
     }
 
     public static void DumpSxsEntries(PE Application, Action<IPrettyPrintable> Printer, int recursion_depth = 0)
@@ -793,28 +791,29 @@ class Program
 
     public static void DumpUsage()
     {
-        string Usage = String.Join(Environment.NewLine,
-            "Dependencies.exe : command line tool for dumping dependencies and various utilities.",
-            "",
-            "Usage : Dependencies.exe [OPTIONS] <FILE>",
-            "",
-            "Options :",
-            "  -h -help : display this help",
-            "  -json : activate json output.",
-            "  -cache : load and use binary cache in order to prevent dll file locking.",
-            "  -depth : limit recursion depth when analysing loaded modules or dependency chain. Default value is infinite.",
-            "  -apisets : dump the system's ApiSet schema (api set dll -> host dll)",
-            "  -apisetsdll : dump the ApiSet schema from apisetschema <FILE> (api set dll -> host dll)",
-            "  -wcpex : decompress DCM manifest",
-            "  -knowndll : dump all the system's known dlls (x86 and x64)",
-            "  -manifest : dump <FILE> embedded manifest, if it exists.",
-            "  -sxsentries : dump all of <FILE>'s sxs dependencies.",
-            "  -imports : dump <FILE> imports",
-            "  -exports : dump <FILE> exports",
-            "  -modules : dump <FILE> resolved modules",
-            "  -chain : dump <FILE> whole dependency chain"
+        var Usage = @"Command line tool for dumping dependencies and various utilities.
 
-        );
+Usage : Dependencies.exe [-h] [-json] [-cache] [-depth DEPTH] [-apisets | -knowndll | -wcpex WCPEX | -apisetsdll <FILE> | -manifest <FILE> | -sxsentries <FILE> | -imports <FILE> | -exports <FILE> | -assemblyrefs <FILE> | -modulerefs <FILE> | -modules <FILE> | -chain <FILE>]
+
+Exactly one command must be specified.
+
+Options :
+  -h, -help : display this help
+  -json : activate json output.
+  -cache : load and use binary cache in order to prevent dll file locking.
+  -depth DEPTH : limit recursion depth when analysing loaded modules or dependency chain. Default value is infinite.
+  -apisets : dump the system's ApiSet schema (api set dll -> host dll)
+  -knowndll : dump all the system's known dlls (x86 and x64)
+  -wcpex WCPEX : decompress DCM manifest
+  -apisetsdll <FILE> : dump the ApiSet schema from apisetschema <FILE> (api set dll -> host dll)
+  -manifest <FILE> : dump <FILE> embedded manifest, if it exists.
+  -sxsentries <FILE> : dump all of <FILE>'s sxs dependencies.
+  -imports <FILE> : dump <FILE> imports
+  -exports <FILE> : dump <FILE> exports
+  -assemblyrefs <FILE> : dump <FILE> assemblyrefs
+  -modulerefs <FILE> : dump <FILE> modulerefs
+  -modules <FILE> : dump <FILE> resolved modules
+  -chain <FILE> : dump <FILE> whole dependency chain";
 
         Console.WriteLine(Usage);
     }
@@ -883,7 +882,7 @@ class Program
             return;
         }
 
-        String FileName = eps[0];
+        string FileName = eps[0];
         if (!NativeFile.Exists(FileName))
         {
             Console.Error.WriteLine("[x] Could not find file {0:s} on disk", FileName);

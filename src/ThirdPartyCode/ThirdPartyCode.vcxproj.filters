@@ -245,6 +245,7 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="GetThirdPartySources.ps1" />
+    <None Include="LibSxS.patch" />
     <None Include="ProcessHacker.patch" />
   </ItemGroup>
   <ItemGroup>

@@ -2,21 +2,24 @@ param([Parameter(Mandatory = $true)][string] $Destination)
 
 $ErrorActionPreference = 'Stop'
 
-if (Get-ChildItem -LiteralPath $Destination -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1) {
-  return
+function Get-ThirdPartySource([string] $Name, [string] $Url, [string] $Revision, [string] $Patch) {
+  $path = Join-Path $Destination $Name
+  if (Test-Path -LiteralPath "$path/.git") {
+    return
+  }
+
+  git clone -c advice.detachedHead=false --revision=$Revision --depth 1 --no-tags $Url $path
+  if ($LASTEXITCODE -ne 0) { throw "Cloning '$Name' failed with exit code $LASTEXITCODE" }
+
+  if ($Patch) {
+    git -C $path apply --ignore-whitespace --whitespace=nowarn "$PSScriptRoot/$Patch"
+    if ($LASTEXITCODE -ne 0) { throw "Applying $Patch failed with exit code $LASTEXITCODE" }
+  }
 }
 
 New-Item -ItemType Directory -Path $Destination -Force | Out-Null
 
-Write-Host "Cloning third-party sources into $Destination"
-
-git clone -c advice.detachedHead=false --revision=6fa25354cf78ba4c35d8725fbe2344bb848a6fd4 --depth 1 --no-tags https://github.com/winsiderss/systeminformer.git "$Destination/processhacker"
-if ($LASTEXITCODE -ne 0) { throw "Cloning Process Hacker failed with exit code $LASTEXITCODE" }
-git -C "$Destination/processhacker" apply --ignore-whitespace --whitespace=nowarn "$PSScriptRoot/ProcessHacker.patch"
-if ($LASTEXITCODE -ne 0) { throw "Applying ProcessHacker.patch failed with exit code $LASTEXITCODE" }
-
-git clone -c advice.detachedHead=false --revision=9628c34f00dc25755954ee47383a5a55fed8389d --depth 1 --no-tags https://github.com/nico/demumble.git "$Destination/demumble"
-if ($LASTEXITCODE -ne 0) { throw "Cloning demumble failed with exit code $LASTEXITCODE" }
-
-git clone -c advice.detachedHead=false --revision=77c5e43bd2babdfeaf60abc7dd37b3587a147c42 --depth 1 --no-tags https://github.com/llvm-mirror/llvm.git "$Destination/llvm-demangle"
-if ($LASTEXITCODE -ne 0) { throw "Cloning LLVM failed with exit code $LASTEXITCODE" }
+Get-ThirdPartySource processhacker https://github.com/winsiderss/systeminformer.git 6fa25354cf78ba4c35d8725fbe2344bb848a6fd4 ProcessHacker.patch
+Get-ThirdPartySource demumble https://github.com/nico/demumble.git 9628c34f00dc25755954ee47383a5a55fed8389d
+Get-ThirdPartySource llvm-demangle https://github.com/llvm-mirror/llvm.git 77c5e43bd2babdfeaf60abc7dd37b3587a147c42
+Get-ThirdPartySource MobilePackageGen https://github.com/MobileTooling/MobilePackageGen.git d03c567cfe6fad1dc0314e5b03bc695b3da46e9a LibSxS.patch

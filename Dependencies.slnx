@@ -4,6 +4,15 @@
     <Platform Name="x64" />
     <Platform Name="x86" />
   </Configurations>
+  <Folder Name="/3rdPartyCode/">
+    <Project Path="src/ThirdPartyCode/LibSxS.csproj">
+      <BuildDependency Project="src/ThirdPartyCode/ThirdPartyCode.vcxproj" />
+      <Platform Solution="*|ARM64" Project="ARM64" />
+      <Platform Solution="*|x64" Project="x64" />
+      <Platform Solution="*|x86" Project="x86" />
+    </Project>
+    <Project Path="src/ThirdPartyCode/ThirdPartyCode.vcxproj" Id="477d0215-f252-41a1-874b-f27e3ea1ed17" />
+  </Folder>
   <Folder Name="/Files/">
     <File Path=".editorconfig" />
     <File Path=".github/workflows/CI.yaml" />
@@ -29,6 +38,7 @@
   </Project>
   <Project Path="src/DependenciesLib/DependenciesLib.csproj" Id="4a459493-14fc-4c87-9254-60e0959535da">
     <BuildDependency Project="src/ClrPhlib/ClrPhlib.vcxproj" />
+    <BuildDependency Project="src/ThirdPartyCode/LibSxS.csproj" />
     <Platform Solution="*|ARM64" Project="ARM64" />
     <Platform Solution="*|x64" Project="x64" />
     <Platform Solution="*|x86" Project="x86" />
@@ -38,5 +48,4 @@
     <Platform Solution="*|x64" Project="x64" />
     <Platform Solution="*|x86" Project="x86" />
   </Project>
-  <Project Path="src/ThirdPartyCode/ThirdPartyCode.vcxproj" Id="477d0215-f252-41a1-874b-f27e3ea1ed17" />
 </Solution>

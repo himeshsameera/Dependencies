@@ -49,7 +49,7 @@ public class ApiSetNotFoundModuleInfo : NotFoundModuleInfo
         }
     }
 
-    public override string ModuleName { get { return String.Format("{0:s} -> {1:s}", this._Name, _HostName); } }
+    public override string ModuleName { get { return string.Format("{0:s} -> {1:s}", this._Name, _HostName); } }
 
     private string _HostName;
 }
@@ -96,7 +96,7 @@ public class ApiSetModuleInfo : DisplayModuleInfo
         }
     }
 
-    public override string ModuleName { get { return String.Format("{0:s} -> {1:s}", this._Name, UnderlyingModule.ModuleName); } }
+    public override string ModuleName { get { return string.Format("{0:s} -> {1:s}", this._Name, UnderlyingModule.ModuleName); } }
     public override string Filepath { get { return UnderlyingModule.Filepath; } }
 
     public override List<PeImportDll> Imports { get { return UnderlyingModule.Imports; } }
@@ -269,7 +269,7 @@ public class DisplayModuleInfo : SettingBindingHandler, INotifyPropertyChanged
     {
         get
         {
-            List<String> TypeList = new List<String>();
+            var TypeList = new List<string>();
             PeTypes Type = (PeTypes)_Info.Characteristics;
 
             if ((Type & PeTypes.IMAGE_FILE_DLL) != PeTypes.None)/* IMAGE_FILE_DLL */
@@ -280,7 +280,7 @@ public class DisplayModuleInfo : SettingBindingHandler, INotifyPropertyChanged
 
 
 
-            return String.Join("; ", TypeList.ToArray());
+            return string.Join("; ", TypeList.ToArray());
         }
     }
 
@@ -304,7 +304,7 @@ public class DisplayModuleInfo : SettingBindingHandler, INotifyPropertyChanged
     public virtual int? VirtualSize { get { return _Info.SizeOfImage; } }
     public virtual UInt64? EntryPoint { get { return _Info.EntryPoint; } }
     public virtual int? Subsystem { get { return _Info.Subsystem; } }
-    public virtual string SubsystemVersion { get { return String.Format("{0:d}.{1:d}", _Info.SubsystemVersion.Item1, _Info.SubsystemVersion.Item2); } }
+    public virtual string SubsystemVersion { get { return string.Format("{0:d}.{1:d}", _Info.SubsystemVersion.Item1, _Info.SubsystemVersion.Item2); } }
     public virtual int? Checksum { get { return _Info.Checksum; } }
     public virtual bool? CorrectChecksum { get { return _Info.CorrectChecksum; } }
     public virtual ModuleSearchStrategy Location { get { return _Location; } }
@@ -315,30 +315,30 @@ public class DisplayModuleInfo : SettingBindingHandler, INotifyPropertyChanged
         {
             if ((this.Flags & ModuleFlag.NotFound) != 0)
             {
-                return String.Format("{0:s} module could not be found on disk", this.Filepath);
+                return string.Format("{0:s} module could not be found on disk", this.Filepath);
             }
 
             if ((this.Flags & ModuleFlag.MissingImports) != 0)
             {
-                return String.Format("{0:s} module has missing imports", this.Filepath);
+                return string.Format("{0:s} module has missing imports", this.Filepath);
             }
 
             if ((this.Flags & ModuleFlag.DelayLoad) != 0)
             {
-                return String.Format("{0:s} module is delay-load", this.Filepath);
+                return string.Format("{0:s} module is delay-load", this.Filepath);
             }
 
             if ((this.Flags & ModuleFlag.ChildrenError) != 0)
             {
-                return String.Format("{0:s} module has an erroneous child module", this.Filepath);
+                return string.Format("{0:s} module has an erroneous child module", this.Filepath);
             }
 
             if ((this.Flags & ModuleFlag.SXSManifestError) != 0)
             {
-                return String.Format("{0:s} module has an erroneous manifest file", this.Filepath);
+                return string.Format("{0:s} module has an erroneous manifest file", this.Filepath);
             }
 
-            return String.Format("{0:s} module loaded correctly", this.Filepath); ;
+            return string.Format("{0:s} module loaded correctly", this.Filepath); ;
         }
     }
 

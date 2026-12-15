@@ -6,5 +6,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\ClrPhlib\ClrPhlib.vcxproj" />
+    <ProjectReference Include="..\ThirdPartyCode\LibSxS.csproj" />
   </ItemGroup>
 </Project>

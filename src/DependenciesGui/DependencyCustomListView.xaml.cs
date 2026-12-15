@@ -77,7 +77,7 @@ public partial class DependencyCustomListView : ListView
             // sometimes another process has "opened" the clipboard, so we need to wait for it
             try
             {
-                Clipboard.SetText((string)String.Join("\n", StrToCopy), TextDataFormat.Text);
+                Clipboard.SetText(string.Join("\n", StrToCopy), TextDataFormat.Text);
                 return;
             }
             catch { }

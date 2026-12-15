@@ -77,7 +77,7 @@ public class FindPe
         );
 
 
-        foreach (String CandidatePath in CuratedCandidateFolders)
+        foreach (var CandidatePath in CuratedCandidateFolders)
         {
 
             PeFilePath = Path.Combine(CandidatePath, ModuleName);
@@ -129,12 +129,10 @@ public class FindPe
         string RootPeFolder = Path.GetDirectoryName(RootPe.Filepath);
         string FoundPePath = null;
 
-        Environment.SpecialFolder WindowsSystemFolder = (Wow64Dll) ?
+        Environment.SpecialFolder WindowsSystemFolder = Wow64Dll ?
             Environment.SpecialFolder.SystemX86 :
             Environment.SpecialFolder.System;
-        String WindowsSystemFolderPath = (RootPe.IsArm32Dll()) ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "SysArm32")
-        : Environment.GetFolderPath(WindowsSystemFolder);
-
+        var WindowsSystemFolderPath = RootPe.IsArm32Dll() ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "SysArm32") : Environment.GetFolderPath(WindowsSystemFolder);
 
         // -1. Look in Sxs manifest (copious reversing needed)
         // TODO : find dll search order
@@ -175,10 +173,10 @@ public class FindPe
         }
 
         // {2-3-4}. Look in system folders
-        List<String> SystemFolders = new List<string>(new string[] {
+        var SystemFolders = new List<string>([
             WindowsSystemFolderPath,
             Environment.GetFolderPath(Environment.SpecialFolder.Windows)
-            }
+            ]
         );
 
         FoundPePath = FindPeFromPath(ModuleName, SystemFolders, ProcessorArch);
@@ -209,7 +207,7 @@ public class FindPe
 
         // 7. Find in PATH
         string PATH = Environment.GetEnvironmentVariable("PATH");
-        List<String> PATHFolders = new List<string>(PATH.Split(';'));
+        var PATHFolders = new List<string>(PATH.Split(';'));
 
         // Filter out empty paths, since it resolve to the current working directory
         // fix https://github.com/lucasg/Dependencies/issues/51
