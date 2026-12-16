@@ -93,13 +93,13 @@ public partial class DependencyImportList : DependencyCustomListView
             selectedImports.Add((import as DisplayPeImport));
         }
 
-        string SelectedValues = String.Join("\n", selectedImports.Select(imp => imp.ToString()));
+        string SelectedValues = string.Join("\n", selectedImports.Select(imp => imp.ToString()));
 
         Clipboard.Clear();
         // sometimes another process has "opened" the clipboard, so we need to wait for it
         try
         {
-            Clipboard.SetText((string)SelectedValues, TextDataFormat.Text);
+            Clipboard.SetText(SelectedValues, TextDataFormat.Text);
             return;
         }
         catch { }

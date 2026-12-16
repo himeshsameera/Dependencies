@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <LibSxSSources>$(ThirdPartySourcesDir)\MobilePackageGen\src\LibSxS\**\*.cs</LibSxSSources>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="ThirdPartyCode.vcxproj" ReferenceOutputAssembly="false" />
+    <Compile Include="$(LibSxSSources)" />
+  </ItemGroup>
+
+  <Target Name="CollectLibSxSSources" AfterTargets="ResolveProjectReferences">
+    <ItemGroup>
+      <Compile Include="$(LibSxSSources)" Exclude="@(Compile)" />
+    </ItemGroup>
+  </Target>
+</Project>

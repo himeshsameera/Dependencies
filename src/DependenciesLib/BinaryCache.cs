@@ -96,9 +96,9 @@ public abstract class BinaryCache
         Tuple<ModuleSearchStrategy, string> ResolvedFilepath;
 
         // if no extension is used, assume a .dll
-        if (Path.GetExtension(ModuleName) == String.Empty)
+        if (Path.GetExtension(ModuleName) == string.Empty)
         {
-            ModuleName = String.Format("{0:s}.dll", ModuleName);
+            ModuleName = string.Format("{0:s}.dll", ModuleName);
         }
 
         string ApiSetName = LookupApiSetLibrary(ModuleName);
@@ -349,19 +349,19 @@ public class BinaryCacheImpl : BinaryCache
 
         // wow64.dll, wow64cpu.dll and wow64win.dll are listed as wow64 known dlls,
         // but they are actually x64 binaries.
-        List<String> Wow64Dlls = new List<string>(new string[] {
+        var Wow64Dlls = new List<string>([
                 "wow64.dll",
                 "wow64cpu.dll",
                 "wow64win.dll"
-            });
+            ]);
 
         // preload all well known dlls
-        foreach (String KnownDll in Phlib.GetKnownDlls(false))
+        foreach (var KnownDll in Phlib.GetKnownDlls(false))
         {
             GetBinaryAsync(Path.Combine(System32Folder, KnownDll));
         }
 
-        foreach (String KnownDll in Phlib.GetKnownDlls(true))
+        foreach (var KnownDll in Phlib.GetKnownDlls(true))
         {
             if (Wow64Dlls.Contains(KnownDll))
             {
@@ -442,16 +442,16 @@ public class BinaryCacheImpl : BinaryCache
 
     public override PE GetBinary(string PePath)
     {
-        //Debug.WriteLine(String.Format("Attempt to load : {0:s}", PePath), "BinaryCache");
+        //Debug.WriteLine(string.Format("Attempt to load : {0:s}", PePath), "BinaryCache");
 
         if (!NativeFile.Exists(PePath))
         {
-            Debug.WriteLine(String.Format("File not present on the filesystem : {0:s} ", PePath), "BinaryCache");
+            Debug.WriteLine(string.Format("File not present on the filesystem : {0:s} ", PePath), "BinaryCache");
             return null;
         }
 
         string PeHash = GetBinaryHash(PePath);
-        //Debug.WriteLine(String.Format("File {0:s} hash : {1:s} ", PePath, PeHash), "BinaryCache");
+        //Debug.WriteLine(string.Format("File {0:s} hash : {1:s} ", PePath, PeHash), "BinaryCache");
 
         // A sync lock is mandatory here in order not to load twice the
         // same binary from two differents workers
@@ -468,7 +468,7 @@ public class BinaryCacheImpl : BinaryCache
                     string DestFilePath = Path.Combine(BinaryCacheFolderPath, PeHash);
                     if (!File.Exists(DestFilePath) && (DestFilePath != PePath))
                     {
-                        // Debug.WriteLine(String.Format("FileCopy from {0:s} to {1:s}", PePath, DestFilePath), "BinaryCache");
+                        // Debug.WriteLine(string.Format("FileCopy from {0:s} to {1:s}", PePath, DestFilePath), "BinaryCache");
                         NativeFile.Copy(PePath, DestFilePath);
                     }
                     cachedPE = LoadCachedBinary(PeHash);
@@ -485,7 +485,7 @@ public class BinaryCacheImpl : BinaryCache
         PE ShadowBinary = cachedPE;
         ShadowBinary.Filepath = Path.GetFullPath(PePath); // convert any paths to an absolute one.
 
-        Debug.WriteLine(String.Format("File {0:s} loaded from {1:s}", PePath, Path.Combine(BinaryCacheFolderPath, PeHash)), "BinaryCache");
+        Debug.WriteLine(string.Format("File {0:s} loaded from {1:s}", PePath, Path.Combine(BinaryCacheFolderPath, PeHash)), "BinaryCache");
         return ShadowBinary;
     }
 

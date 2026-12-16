@@ -47,22 +47,22 @@ public partial class App : Application, INotifyPropertyChanged
 
     public PE LoadBinary(string path)
     {
-        StatusBarMessage = String.Format("Loading module {0:s} ...", path);
+        StatusBarMessage = string.Format("Loading module {0:s} ...", path);
 
         if (!NativeFile.Exists(path))
         {
-            StatusBarMessage = String.Format("Loading PE file \"{0:s}\" failed : file not present on disk.", path);
+            StatusBarMessage = string.Format("Loading PE file \"{0:s}\" failed : file not present on disk.", path);
             return null;
         }
 
         PE pe = BinaryCache.LoadPe(path);
         if (pe == null || !pe.LoadSuccessful)
         {
-            StatusBarMessage = String.Format("Loading module {0:s} failed.", path);
+            StatusBarMessage = string.Format("Loading module {0:s} failed.", path);
         }
         else
         {
-            StatusBarMessage = String.Format("Loading PE file \"{0:s}\" successful.", pe.Filepath);
+            StatusBarMessage = string.Format("Loading PE file \"{0:s}\" successful.", pe.Filepath);
         }
 
         return pe;
@@ -134,7 +134,7 @@ public partial class App : Application, INotifyPropertyChanged
         };
     }
 
-    public static void AddToRecentDocuments(String Filename)
+    public static void AddToRecentDocuments(string Filename)
     {
         // Create custom task
         JumpTask item = new JumpTask();

@@ -131,7 +131,7 @@ public partial class MainWindow : Window
     /// Open a new depedency tree window on a given PE.
     /// </summary>
     /// <param name="Filename">File path to a PE to process.</param>
-    public void OpenNewDependencyWindow(String Filename)
+    public void OpenNewDependencyWindow(string Filename)
     {
         var newDependencyWindow = new DependencyWindow(Filename);
         newDependencyWindow.Header = new CustomHeaderViewModel { Header = Path.GetFileName(Filename) };
@@ -211,7 +211,7 @@ public partial class MainWindow : Window
         foreach (var RecentFilePath in Properties.Settings.Default.RecentFiles)
         {
             // Ignore empty dummy entries
-            if (String.IsNullOrEmpty(RecentFilePath))
+            if (string.IsNullOrEmpty(RecentFilePath))
             {
                 continue;
             }
@@ -263,7 +263,7 @@ public partial class MainWindow : Window
     private void RecentFileCommandBinding_Clicked(object sender, RoutedEventArgs e)
     {
         System.Windows.Controls.MenuItem RecentFile = sender as System.Windows.Controls.MenuItem;
-        String RecentFilePath = (RecentFile.DataContext as RecentMenuItem).Filepath;
+        var RecentFilePath = (RecentFile.DataContext as RecentMenuItem).Filepath;
 
         if (RecentFilePath.Length != 0)
         {

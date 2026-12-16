@@ -150,6 +150,7 @@
       <CallingConvention>Cdecl</CallingConvention>
     </ClCompile>
     <None Include="GetThirdPartySources.ps1" />
+    <None Include="LibSxS.patch" />
     <None Include="ProcessHacker.patch" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

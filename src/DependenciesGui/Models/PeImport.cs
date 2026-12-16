@@ -43,15 +43,15 @@ public class DisplayPeImport : SettingBindingHandler
     public override string ToString()
     {
         List<string> members = new List<string>() {
-            Ordinal != null ? String.Format("{0} (0x{0:x08})", Ordinal) : "N/A",
-            Hint != null ? String.Format("{0} (0x{0:x08})", Hint) : "N/A",
+            Ordinal != null ? string.Format("{0} (0x{0:x08})", Ordinal) : "N/A",
+            Hint != null ? string.Format("{0} (0x{0:x08})", Hint) : "N/A",
             Name,
             ModuleName,
             DelayImport.ToString(),
             Demangler
         };
 
-        return String.Join(", ", members.ToArray());
+        return string.Join(", ", members.ToArray());
     }
 
 
@@ -66,12 +66,12 @@ public class DisplayPeImport : SettingBindingHandler
 
 
             if (Info.importByOrdinal)
-                return String.Format(PathStrFormat, "ord");
+                return string.Format(PathStrFormat, "ord");
 
             if (Info.importAsCppName)
-                return String.Format(PathStrFormat, "cpp");
+                return string.Format(PathStrFormat, "cpp");
 
-            return String.Format(PathStrFormat, "c");
+            return string.Format(PathStrFormat, "c");
         }
     }
 
@@ -115,7 +115,7 @@ public class DisplayPeImport : SettingBindingHandler
 
     public string FilterName
     {
-        get { return String.Format("{0:s}:{1:s}", this.ModuleName, this.Name); }
+        get { return string.Format("{0:s}:{1:s}", this.ModuleName, this.Name); }
     }
 
     public Boolean DelayImport { get { return Info.delayedImport; } }
@@ -128,7 +128,7 @@ public class DisplayPeImport : SettingBindingHandler
     protected string GetDisplayName(bool UndecorateName)
     {
         if (Info.importByOrdinal)
-            return String.Format("Ordinal_{0:d}", Info.ordinal);
+            return string.Format("Ordinal_{0:d}", Info.ordinal);
 
         if ((UndecorateName) && (Info.UndecoratedName.Length > 0))
             return Info.UndecoratedName;

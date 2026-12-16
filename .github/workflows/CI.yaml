@@ -10,15 +10,15 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@main
       - shell: pwsh
         run: ./build.ps1
-      - uses: softprops/action-gh-release@v3
+      - uses: softprops/action-gh-release@master
         if: github.ref_type == 'tag'
         with:
           draft: true
           files: build/dependencies_*.zip
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@main
         with:
           name: Build artifacts
           path: build/dependencies_*.zip
