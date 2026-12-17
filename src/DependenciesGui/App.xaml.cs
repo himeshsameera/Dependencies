@@ -1,121 +1,38 @@
 using System;
+using System.IO;
+using System.Reflection;
 using System.Windows;
 using System.Windows.Shell;
-using System.ComponentModel;
-using System.IO;
-
 using Dependencies.ClrPh;
-using System.Reflection;
+using Dependencies.Properties;
 
 namespace Dependencies;
 
-
-/// <summary>
-/// Application instance
-/// </summary>
-public partial class App : Application, INotifyPropertyChanged
+public partial class App : Application
 {
-    private string statusBarMessage = "";
-    private MainWindow mainWindow;
+    internal static BinaryCache Cache { get; private set; }
+    internal static PhSymbolProvider Symbols { get; private set; }
 
-    public string StatusBarMessage
+    private void App_Startup(object sender, StartupEventArgs e)
     {
-        get { return statusBarMessage; }
-        set
-        {
-            if (statusBarMessage != value)
-            {
-                statusBarMessage = value;
-                OnPropertyChanged("StatusBarMessage");
-            }
-        }
-    }
-
-    public event PropertyChangedEventHandler PropertyChanged;
-    protected void OnPropertyChanged(string propertyName)
-    {
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
-    }
-
-    private void App_PropertyChanged(object sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName == "StatusBarMessage")
-        {
-            mainWindow.AppStatusBarMessage.Content = (object)StatusBarMessage;
-        }
-    }
-
-    public PE LoadBinary(string path)
-    {
-        StatusBarMessage = string.Format("Loading module {0:s} ...", path);
-
-        if (!NativeFile.Exists(path))
-        {
-            StatusBarMessage = string.Format("Loading PE file \"{0:s}\" failed : file not present on disk.", path);
-            return null;
-        }
-
-        PE pe = BinaryCache.LoadPe(path);
-        if (pe == null || !pe.LoadSuccessful)
-        {
-            StatusBarMessage = string.Format("Loading module {0:s} failed.", path);
-        }
-        else
-        {
-            StatusBarMessage = string.Format("Loading PE file \"{0:s}\" successful.", pe.Filepath);
-        }
-
-        return pe;
-    }
-
-    void App_Startup(object sender, StartupEventArgs e)
-    {
-        (Application.Current as App).PropertyChanged += App_PropertyChanged;
-
         Phlib.InitializePhLib();
-
-        // Load singleton for binary caching
-        BinaryCache.InitializeBinaryCache(Dependencies.BinaryCacheOption.GetGlobalBehaviour() == Dependencies.BinaryCacheOption.BinaryCacheOptionValue.Yes);
-
-
-        // https://www.red-gate.com/simple-talk/blogs/wpf-menu-displays-to-the-left-of-the-window/
+        Cache = BinaryCache.Create(Settings.Default.BinaryCacheOptionValue);
+        if (Cache is BinaryCacheImpl diskCache)
+            diskCache.PreloadKnownDlls();
+        Symbols = new PhSymbolProvider();
         SetDropDownMenuToBeRightAligned();
 
-        mainWindow = new MainWindow();
-        mainWindow.IsMaster = true;
-
-        switch (Phlib.GetClrPhArch())
-        {
-            case CLRPH_ARCH.x86:
-                mainWindow.Title = "Dependencies (x86)";
-                break;
-            case CLRPH_ARCH.x64:
-                mainWindow.Title = "Dependencies (x64)";
-                break;
-            case CLRPH_ARCH.ARM64:
-                mainWindow.Title = "Dependencies (ARM64)";
-                break;
-            case CLRPH_ARCH.WOW64:
-                mainWindow.Title = "Dependencies (WoW64)";
-                break;
-        }
-
-        mainWindow.Show();
-
-
-
-        // Process command line args
+        var window = new MainWindow { IsMaster = true };
+        window.Show();
         if (e.Args.Length > 0)
-        {
-            mainWindow.OpenNewDependencyWindow(e.Args[0]);
-
-        }
+            window.OpenNewDependencyWindow(e.Args[0]);
     }
 
-    void App_Exit(object sender, ExitEventArgs e)
+    private void App_Exit(object sender, ExitEventArgs e)
     {
-        Dependencies.Properties.Settings.Default.Save();
-        BinaryCache.Instance.Unload();
+        Symbols?.Dispose();
+        Cache?.Dispose();
+        Settings.Default.Save();
     }
 
     private static void SetDropDownMenuToBeRightAligned()
@@ -134,39 +51,25 @@ public partial class App : Application, INotifyPropertyChanged
         };
     }
 
-    public static void AddToRecentDocuments(string Filename)
+    public static void AddToRecentDocuments(string filename)
     {
-        // Create custom task
-        JumpTask item = new JumpTask();
-        item.Title = System.IO.Path.GetFileName(Filename);
-        item.Description = Filename;
-        item.ApplicationPath = System.Reflection.Assembly.GetExecutingAssembly().CodeBase;
-        item.Arguments = Filename;
-        item.CustomCategory = "Tasks";
-
-
-        // Add document to recent category
-        JumpList RecentsDocs = JumpList.GetJumpList(Application.Current);
-        RecentsDocs.JumpItems.Add(item);
+        var item = new JumpTask
+        {
+            Title = Path.GetFileName(filename),
+            Description = filename,
+            ApplicationPath = Assembly.GetExecutingAssembly().Location,
+            Arguments = $"\"{filename}\"",
+            CustomCategory = "Tasks"
+        };
+        var recent = JumpList.GetJumpList(Current);
+        recent.JumpItems.Add(item);
         JumpList.AddToRecentCategory(item);
-        RecentsDocs.Apply();
+        recent.Apply();
 
-        // Store a copy in application settings, LRU style
-        // First check if the item is not already present in the list
-        int index = Dependencies.Properties.Settings.Default.RecentFiles.IndexOf(Filename);
-        if (index != -1)
-        {
-            Dependencies.Properties.Settings.Default.RecentFiles.RemoveAt(index);
-        }
-
-        // Second check if the list is not full
-        if (Dependencies.Properties.Settings.Default.RecentFiles.Count == 10)
-        {
-            Dependencies.Properties.Settings.Default.RecentFiles.RemoveAt(9);
-        }
-
-        // Prepend the list with the new item
-        Dependencies.Properties.Settings.Default.RecentFiles.Insert(0, Filename);
+        var files = Settings.Default.RecentFiles;
+        files.Remove(filename);
+        files.Insert(0, filename);
+        while (files.Count > 10)
+            files.RemoveAt(files.Count - 1);
     }
-
 }

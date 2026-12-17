@@ -1,11 +1,12 @@
 using System;
 
+namespace Dependencies;
+
 [Flags]
-public enum PeTypes
+internal enum PeTypes
 {
-    None = 0,
-    IMAGE_FILE_EXECUTABLE_IMAGE = 0x02,
-    IMAGE_FILE_DLL = 0x2000,
+    Executable = 0x02,
+    Dll = 0x2000,
 }
 
 [Flags]

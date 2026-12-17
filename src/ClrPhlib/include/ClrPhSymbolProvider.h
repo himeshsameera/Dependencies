@@ -1,31 +1,20 @@
 #pragma once
 
 #include "ClrPhlib.h"
-#include "UnmanagedSymPrv.h"
+#include <symprv.h>
 
 using namespace Dependencies::ClrPh;
 
-// Symbol resolution and undecoration utility class
-public ref class PhSymbolProvider
+public ref class PhSymbolProvider sealed
 {
 public:
     PhSymbolProvider();
     ~PhSymbolProvider();
-    !PhSymbolProvider();
 
-    virtual Tuple<CLRPH_DEMANGLER, String^>^ UndecorateName(_In_ String ^DecoratedName);
-
-protected:
-
-    String^ UndecorateNameDemumble(_In_ String ^DecoratedName);
-    String^ UndecorateNameLLVMItanium(_In_ String ^DecoratedName);
-    String^ UndecorateNameLLVMMicrosoft(_In_ String ^DecoratedName);
-    String^ UndecorateNamePh(_In_ String ^DecoratedName);
-
+    Tuple<CLRPH_DEMANGLER, String^>^ UndecorateName(String^ decoratedName);
 
 private:
-    String ^ UndecorateNamePrv(_In_ String ^DecoratedName, _In_ DemangleNameFn Demangler);
-
-    UnmanagedSymPrv *m_Impl;
-
+    !PhSymbolProvider();
+    String^ UndecorateNamePh(String^ decoratedName);
+    PPH_SYMBOL_PROVIDER provider;
 };

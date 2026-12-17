@@ -1,144 +1,73 @@
-#include "ClrPhlib.h"
-#include "UnmanagedPh.h"
 #include "ClrPhSymbolProvider.h"
+#include <llvm/Demangle/Demangle.h>
+#include <memory>
+#include <msclr/marshal.h>
+#include <vcclr.h>
 
-using namespace Dependencies;
-using namespace ClrPh;
-using namespace Runtime::InteropServices;
+extern "C" char* __cxa_demangle(const char* name, char* buffer, size_t* length, int* status);
 
-
-
-
-PhSymbolProvider::PhSymbolProvider()
-:m_Impl(UnmanagedSymPrv::Create())
+PhSymbolProvider::PhSymbolProvider() : provider(PhCreateSymbolProvider(nullptr))
 {
 }
 
 PhSymbolProvider::~PhSymbolProvider()
 {
-    if (m_Impl) {
-        delete m_Impl;
-    }
-
+    this->!PhSymbolProvider();
 }
 
 PhSymbolProvider::!PhSymbolProvider()
 {
-    if (m_Impl) {
-        delete m_Impl;
+    if (provider)
+    {
+        PhDereferenceObject(provider);
+        provider = nullptr;
     }
-
 }
 
-String^ PhSymbolProvider::UndecorateNameDemumble(
-    _In_ String ^DecoratedName
-)
+String^ PhSymbolProvider::UndecorateNamePh(String^ decoratedName)
 {
-    return UndecorateNamePrv(DecoratedName, DemumbleDemangleName);
+    if (!provider || String::IsNullOrEmpty(decoratedName))
+        return String::Empty;
+
+    pin_ptr<const wchar_t> name = PtrToStringChars(decoratedName);
+    auto symbol = PhUndecorateSymbolName(provider, const_cast<PWSTR>(name));
+    if (!symbol)
+        return String::Empty;
+
+    auto result = gcnew String(symbol->Buffer);
+    PhDereferenceObject(symbol);
+    return result == decoratedName ? String::Empty : result;
 }
 
-String^ PhSymbolProvider::UndecorateNameLLVMItanium(_In_ String ^DecoratedName)
+Tuple<CLRPH_DEMANGLER, String^>^ PhSymbolProvider::UndecorateName(String^ decoratedName)
 {
-    return UndecorateNamePrv(DecoratedName, LLVMItaniumDemangleName);
-}
+    using Result = Tuple<CLRPH_DEMANGLER, String^>;
+    if (!provider || String::IsNullOrEmpty(decoratedName))
+        return gcnew Result(CLRPH_DEMANGLER::None, String::Empty);
 
-String^ PhSymbolProvider::UndecorateNameLLVMMicrosoft(_In_ String ^DecoratedName)
-{
-    return UndecorateNamePrv(DecoratedName, LLVMMicrosoftDemangleName);
-}
+    msclr::interop::marshal_context context;
+    auto name = context.marshal_as<const char*>(decoratedName);
 
-String^ PhSymbolProvider::UndecorateNamePh(_In_ String ^DecoratedName)
-{
-    return UndecorateNamePrv(DecoratedName, UndecorateSymbolDemangleName);
-}
+    // All three demanglers allocate their results with malloc.
+    int status;
+    std::unique_ptr<char, decltype(&free)> result(__cxa_demangle(name, nullptr, nullptr, &status), &free);
+    if (status == 0 && result)
+        return gcnew Result(CLRPH_DEMANGLER::Demumble, gcnew String(result.get()));
 
-Tuple<CLRPH_DEMANGLER, String^>^  PhSymbolProvider::UndecorateName(_In_ String ^DecoratedName)
-{
-    String ^ManagedUndName;
-    wchar_t* UndecoratedName = NULL;
-    size_t UndecoratedNameLen = 0;
-    CLRPH_DEMANGLER Demangler = CLRPH_DEMANGLER::None;
-
-    if (!m_Impl || !DecoratedName || DecoratedName->Length == 0) {
-        return gcnew Tuple<CLRPH_DEMANGLER, String^> (Demangler, gcnew String(""));
-    }
-
-    wchar_t* PvDecoratedName = (wchar_t*)(Marshal::StringToHGlobalUni(DecoratedName)).ToPointer();
-    size_t PvDecoratedNameLen = wcslen(PvDecoratedName);
-
-
-    if (m_Impl->DemangleName(
-        PvDecoratedName,
-        PvDecoratedNameLen,
-        &UndecoratedName,
-        &UndecoratedNameLen,
-        &Demangler
-    ))
+    if (decoratedName->StartsWith("_Z", StringComparison::OrdinalIgnoreCase))
     {
-        ManagedUndName = gcnew String(UndecoratedName);
-    }
-    else
-    {
-        ManagedUndName = gcnew String("");
+        result.reset(llvm::itaniumDemangle(name, nullptr, nullptr, &status));
+        if (status == 0 && result)
+            return gcnew Result(CLRPH_DEMANGLER::LLVMItanium, gcnew String(result.get()));
     }
 
-    if (UndecoratedName)
-    {
-        free(UndecoratedName);
-    }
+    auto microsoft = UndecorateNamePh(decoratedName);
+    if (microsoft->Length != 0)
+        return gcnew Result(CLRPH_DEMANGLER::Microsoft, microsoft);
 
-    if (PvDecoratedName)
-    {
-        Marshal::FreeHGlobal(IntPtr((void*)PvDecoratedName));
-    }
+    result.reset(llvm::microsoftDemangle(name, nullptr, nullptr, &status));
+    if (status == 0 && result)
+        return gcnew Result(CLRPH_DEMANGLER::LLVMMicrosoft, gcnew String(result.get()));
 
-
-    return gcnew Tuple<CLRPH_DEMANGLER, String^>(Demangler, ManagedUndName);
-}
-
-String^ PhSymbolProvider::UndecorateNamePrv(
-    _In_ String ^DecoratedName,
-    _In_ DemangleNameFn Demangler
-
-)
-{
-    String ^ManagedUndName;
-    wchar_t* UndecoratedName = NULL;
-    size_t UndecoratedNameLen = 0;
-
-    if (!m_Impl || DecoratedName->Length == 0) {
-        return gcnew String("");
-    }
-
-    wchar_t* PvDecoratedName = (wchar_t*)(Marshal::StringToHGlobalUni(DecoratedName)).ToPointer();
-    size_t PvDecoratedNameLen = wcslen(PvDecoratedName);
-
-
-    if (Demangler(
-        this->m_Impl,
-        PvDecoratedName,
-        PvDecoratedNameLen,
-        &UndecoratedName,
-        &UndecoratedNameLen
-    ))
-    {
-        ManagedUndName = gcnew String(UndecoratedName);
-    }
-    else
-    {
-        ManagedUndName = gcnew String("");
-    }
-
-    if (UndecoratedName)
-    {
-        free(UndecoratedName);
-    }
-
-    if (PvDecoratedName)
-    {
-        Marshal::FreeHGlobal(IntPtr((void*)PvDecoratedName));
-    }
-
-
-    return ManagedUndName;
+    return gcnew Result(CLRPH_DEMANGLER::None, String::Empty);
 }

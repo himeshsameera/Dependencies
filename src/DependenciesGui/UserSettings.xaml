@@ -3,18 +3,11 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:local="clr-namespace:Dependencies"
-        xmlns:properties="clr-namespace:Dependencies.Properties"
-        xmlns:System="clr-namespace:System;assembly=mscorlib"
         mc:Ignorable="d"
-        Title="UserSettings"
+        Title="User settings"
         Height="400"
         Width="700"
         WindowStartupLocation="CenterOwner">
-  <Window.Resources>
-    <local:TreeBuildingBehaviour x:Key="TreeBuildingBehaviourConverter" />
-    <local:BinaryCacheOption x:Key="BinaryCacheOptionConverter" />
-  </Window.Resources>
   <Grid Margin="10 20 20 20">
 
     <Grid.ColumnDefinitions>
@@ -34,15 +27,13 @@
     <Label Margin="5"
            Grid.Row="0"
            Grid.Column="0"
-           Content="Use BinaryCache:"
+           Content="Binary cache"
            HorizontalAlignment="Left"
            VerticalAlignment="Center" />
 
-    <ComboBox x:Name="BinaryCacheCombo"
-              Margin="5"
-              Grid.Row="0"
-              Grid.Column="1"
-              SelectedItem="{Binding Source={x:Static properties:Settings.Default}, Path=BinaryCacheOptionValue, Mode=OneWay, Converter={StaticResource BinaryCacheOptionConverter}}" />
+    <CheckBox Margin="5" Grid.Row="0" Grid.Column="1" VerticalAlignment="Center"
+              Content="Analyze a cached copy to keep the original file unlocked"
+              IsChecked="{Binding Preferences.UseCache}" />
 
     <!-- Previewer Path selection -->
     <Label Content="Peviewer path:"
@@ -62,7 +53,7 @@
       </Grid.ColumnDefinitions>
 
       <TextBox Grid.Column="0"
-               Text="{Binding Source={x:Static properties:Settings.Default}, Path=PeViewerPath, Mode=OneWay}"
+               Text="{Binding Preferences.PeViewerPath}"
                TextWrapping="Wrap"
                VerticalContentAlignment="Center" />
 
@@ -70,7 +61,7 @@
               Grid.Column="1"
               Width="30"
               Content="..."
-              Click="OnPeviewerPathSettingChange" />
+              Command="{Binding Preferences.BrowseCommand}" />
     </Grid>
 
 
@@ -86,7 +77,8 @@
               Margin="5"
               Grid.Row="2"
               Grid.Column="1"
-              SelectedItem="{Binding Source={x:Static properties:Settings.Default}, Path=TreeBuildBehaviour, Mode=OneWay, Converter={StaticResource TreeBuildingBehaviourConverter}}" />
+              ItemsSource="{Binding Preferences.TreeModes}"
+              SelectedItem="{Binding Preferences.TreeMode}" />
 
     <!-- Tree depth -->
     <Label Margin="5"
@@ -101,7 +93,7 @@
              Grid.Row="3"
              Grid.Column="1"
              Margin="5"
-             Text="{Binding Source={x:Static properties:Settings.Default}, Path=TreeDepth, Mode=OneWay}"
+             Text="{Binding Preferences.TreeDepth}"
              TextWrapping="Wrap"
              VerticalContentAlignment="Center" />
 
@@ -115,9 +107,17 @@
            VerticalAlignment="Top" />
 
     <ListBox Name="FontFamilyList"
+             ItemsSource="{Binding Preferences.FontChoices}"
+             SelectedItem="{Binding Preferences.SelectedFont}"
              Margin="5"
              Grid.Row="4"
-             Grid.Column="1" />
+             Grid.Column="1">
+      <ListBox.ItemTemplate>
+        <DataTemplate>
+          <TextBlock Text="{Binding Name}" FontFamily="{Binding Preview}" />
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
 
 
     <!-- Buttons -->
@@ -130,14 +130,14 @@
               Width="60"
               Margin="2"
               Padding="2"
-              Click="OnCancel" />
+              Command="{Binding CancelCommand}" />
 
       <Button Content="OK"
               Height="20"
               Width="60"
               Margin="2"
               Padding="2"
-              Click="OnValidate" />
+              Command="{Binding SaveCommand}" />
     </StackPanel>
 
   </Grid>

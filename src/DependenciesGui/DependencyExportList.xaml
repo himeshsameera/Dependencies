@@ -9,47 +9,26 @@
                                 mc:Ignorable="d"
                                 d:DesignHeight="300"
                                 d:DesignWidth="300"
-                                Style="{StaticResource DependencyCustomListViewStyle}"
-                                SearchListFilter="Name"
-                                CopyHandler="ExportCopyHandler">
-
-  <local:DependencyCustomListView.CommandBindings>
-    <CommandBinding Command="local:DependencyExportList.CopyValuesCommand"
-                    Executed="ExportListCopySelectedValues"></CommandBinding>
-  </local:DependencyCustomListView.CommandBindings>
-
+                                Style="{StaticResource DependencyCustomListViewStyle}" x:Name="SymbolList">
+  <local:DependencyCustomListView.InputBindings>
+    <KeyBinding Gesture="Ctrl+Shift+C" Command="{Binding SelectedItem.CopyNameCommand, ElementName=SymbolList}" />
+    <KeyBinding Gesture="Alt+Enter" Command="{Binding SelectedItem.QueryApiCommand, ElementName=SymbolList}" />
+  </local:DependencyCustomListView.InputBindings>
   <local:DependencyCustomListView.Resources>
-    <ContextMenu x:Key="ItemContextMenu">
+    <ContextMenu x:Key="ItemContextMenu" DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
       <MenuItem Header="Copy"
-                Command="local:DependencyExportList.CopyValuesCommand"
-                InputGestureText="Ctrl+C"
-                IsEnabled="True" />
-      <MenuItem HeaderStringFormat="Copy {0:s}"
-                Header="{Binding DataContext.Name, RelativeSource={RelativeSource Mode=FindAncestor, AncestorType=Grid}}"
-                Command="{Binding Path=DataContext.CopyValue, RelativeSource={RelativeSource Mode=FindAncestor, AncestorType={x:Type Grid},AncestorLevel=1 }}"
-                CommandParameter="{Binding DataContext.Name, RelativeSource={RelativeSource Mode=FindAncestor, AncestorType=Grid }}"
-                InputGestureText="Ctrl+Maj+C"
-                IsEnabled="True" />
-      <MenuItem Header="Select All"
-                Command="ApplicationCommands.SelectAll"
-                IsEnabled="True" />
-      <Separator Height="3"
-                 Margin="-1,0,0,0" />
-      <MenuItem Header="_Undecorate C++ Functions"
-                Height="26"
-                InputGestureText="F10"
-                IsCheckable="True"
-                IsChecked="{Binding Source={x:Static properties:Settings.Default}, Path=Undecorate, Mode=TwoWay }" />
-      <Separator Height="3"
-                 Margin="-1,0,0,0" />
-      <MenuItem Header="Lookup Export function on MSDN"
-                Command="{Binding Path=DataContext.QueryExportApi, RelativeSource={RelativeSource Mode=FindAncestor, AncestorType={x:Type Grid},AncestorLevel=1 }}"
-                CommandParameter="{Binding DataContext , RelativeSource={RelativeSource Mode=FindAncestor, AncestorType=Grid}}"
-                InputGestureText="Alt+Enter"
-                IsEnabled="True" />
+                Command="{Binding PlacementTarget.Tag.CopySelectedCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                InputGestureText="Ctrl+C" />
+      <MenuItem HeaderStringFormat="Copy {0}" Header="{Binding Name}"
+                Command="{Binding CopyNameCommand}" InputGestureText="Ctrl+Shift+C" />
+      <MenuItem Header="Select All" Command="ApplicationCommands.SelectAll" />
+      <Separator />
+      <MenuItem Header="_Undecorate C++ Functions" InputGestureText="F10" IsCheckable="True"
+                IsChecked="{Binding Source={x:Static properties:Settings.Default}, Path=Undecorate, Mode=TwoWay}" />
+      <Separator />
+      <MenuItem Header="Look up export on Microsoft Learn" Command="{Binding QueryApiCommand}" InputGestureText="Alt+Enter" />
     </ContextMenu>
   </local:DependencyCustomListView.Resources>
-
 
   <local:DependencyCustomListView.View>
     <GridView AllowsColumnReorder="true">
@@ -87,17 +66,6 @@
           </DataTemplate>
         </GridViewColumn.CellTemplate>
       </GridViewColumn>
-      <GridViewColumn Header="Hint"
-                      Width="140"
-                      util:GridViewSort.PropertyName="Hint"
-                      HeaderContainerStyle="{StaticResource LeftAlignHeader}">
-        <GridViewColumn.CellTemplate>
-          <DataTemplate>
-            <TextBlock Text="{Binding Hint, StringFormat={}{0} (0x{0:x04}), TargetNullValue='N/A' }"
-                       TextAlignment="Right" />
-          </DataTemplate>
-        </GridViewColumn.CellTemplate>
-      </GridViewColumn>
       <GridViewColumn Header="Function"
                       Width="250"
                       DisplayMemberBinding="{Binding Name}"
@@ -111,7 +79,7 @@
       <GridViewColumn Header="Demangler"
                       Width="250"
                       DisplayMemberBinding="{Binding Demangler}"
-                      util:GridViewSort.PropertyName="Name"
+                      util:GridViewSort.PropertyName="Demangler"
                       HeaderContainerStyle="{StaticResource LeftAlignHeader}" />
     </GridView>
   </local:DependencyCustomListView.View>

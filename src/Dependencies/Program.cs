@@ -1,9 +1,8 @@
 using System;
 using System.Collections.Generic;
-using System.Xml.Linq;
 using System.IO;
 using System.Linq;
-using System.Diagnostics;
+using System.Xml.Linq;
 
 using Mono.Options;
 using Newtonsoft.Json;
@@ -17,265 +16,157 @@ interface IPrettyPrintable
     void PrettyPrint();
 }
 
-/// <summary>
-/// Printable KnownDlls object
-/// </summary>
-class NtKnownDlls : IPrettyPrintable
+sealed class NtKnownDlls : IPrettyPrintable
 {
-    public NtKnownDlls()
-    {
-        x64 = Phlib.GetKnownDlls(false);
-        x86 = Phlib.GetKnownDlls(true);
-    }
+    // Keep the existing JSON keys for consumers of -knowndll.
+    [JsonProperty("x64")] public List<string> Native { get; } = Phlib.GetKnownDlls(false);
+    [JsonProperty("x86")] public List<string> X86 { get; } = Phlib.GetKnownDlls(true);
 
     public void PrettyPrint()
     {
-        Console.WriteLine("[-] 64-bit KnownDlls : ");
+        Print(64, Environment.SystemDirectory, Native);
+        Print(32, Environment.GetFolderPath(Environment.SpecialFolder.SystemX86), X86);
 
-        foreach (var KnownDll in this.x64)
+        static void Print(int bits, string folder, List<string> names)
         {
-            string System32Folder = Environment.GetFolderPath(Environment.SpecialFolder.System);
-            Console.WriteLine("  {0:s}\\{1:s}", System32Folder, KnownDll);
+            Console.WriteLine($"[-] {bits}-bit KnownDlls : ");
+            foreach (var name in names)
+                Console.WriteLine($"  {Path.Combine(folder, name)}");
+            Console.WriteLine();
         }
-
-        Console.WriteLine("");
-
-        Console.WriteLine("[-] 32-bit KnownDlls : ");
-
-        foreach (var KnownDll in this.x86)
-        {
-            string SysWow64Folder = Environment.GetFolderPath(Environment.SpecialFolder.SystemX86);
-            Console.WriteLine("  {0:s}\\{1:s}", SysWow64Folder, KnownDll);
-        }
-
-
-        Console.WriteLine("");
     }
-
-    public List<string> x64;
-    public List<string> x86;
 }
 
-/// <summary>
-/// Printable ApiSet schema object
-/// </summary>
-class NtApiSet : IPrettyPrintable
+sealed class NtApiSet(PE image = null) : IPrettyPrintable
 {
-    public NtApiSet()
-    {
-        Schema = Phlib.GetApiSetSchema();
-    }
-
-    public NtApiSet(PE ApiSetSchemaDll)
-    {
-        Schema = ApiSetSchemaDll.GetApiSetSchema();
-    }
+    public ApiSetSchema Schema { get; } = image?.GetApiSetSchema() ?? Phlib.GetApiSetSchema();
 
     public void PrettyPrint()
     {
         Console.WriteLine("[-] Api Sets Map : ");
-
-        foreach (var ApiSetEntry in this.Schema.GetAll())
-        {
-            ApiSetTarget ApiSetImpl = ApiSetEntry.Value;
-            string ApiSetName = ApiSetEntry.Key;
-            string ApiSetImplStr = (ApiSetImpl.Count > 0) ? string.Join(",", ApiSetImpl.ToArray()) : "";
-
-            Console.WriteLine("{0:s} -> [ {1:s} ]", ApiSetName, ApiSetImplStr);
-        }
-
-        Console.WriteLine("");
+        foreach (var pair in Schema.GetAll())
+            Console.WriteLine($"{pair.Key} -> [ {string.Join(",", pair.Value)} ]");
+        Console.WriteLine();
     }
-
-    public ApiSetSchema Schema;
 }
 
-
-class PEManifest : IPrettyPrintable
+sealed class PEManifest : IPrettyPrintable
 {
+    private readonly string filepath;
+    private readonly string error;
+    public string Manifest { get; }
+    public XDocument XmlManifest { get; }
 
-    public PEManifest(PE _Application)
+    public PEManifest(PE image)
     {
-        Application = _Application;
-        Manifest = Application.GetManifest();
-        XmlManifest = null;
-        Exception = "";
+        filepath = image.Filepath;
+        Manifest = image.GetManifest();
+        if (Manifest.Length == 0)
+            return;
 
-        if (Manifest.Length != 0)
+        try
         {
-            try
-            {
-                // Use a memory stream to correctly handle BOM encoding for manifest resource
-                using (var stream = new System.IO.MemoryStream(System.Text.Encoding.UTF8.GetBytes(Manifest)))
-                {
-                    XmlManifest = SxsManifest.ParseSxsManifest(stream);
-                }
-            }
-            catch (System.Xml.XmlException e)
-            {
-                //Console.Error.WriteLine("[x] \"Malformed\" pe manifest for file {0:s} : {1:s}", Application.Filepath, PeManifest);
-                //Console.Error.WriteLine("[x] Exception : {0:s}", e.ToString());
-                XmlManifest = null;
-                Exception = e.ToString();
-            }
+            // Read through a stream to handle the byte order mark.
+            using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(Manifest));
+            XmlManifest = SxsManifest.ParseSxsManifest(stream, FindPe.GetTargetProcessor(image));
+        }
+        catch (System.Xml.XmlException ex)
+        {
+            error = ex.ToString();
         }
     }
-
 
     public void PrettyPrint()
     {
-        Console.WriteLine("[-] Manifest for file : {0}", Application.Filepath);
-
+        Console.WriteLine($"[-] Manifest for file : {filepath}");
         if (Manifest.Length == 0)
         {
-            Console.WriteLine("[x] No embedded pe manifest for file {0:s}", Application.Filepath);
-            return;
+            Console.WriteLine($"[x] No embedded pe manifest for file {filepath}");
         }
-
-        if (Exception.Length != 0)
+        else if (error != null)
         {
-            Console.Error.WriteLine("[x] \"Malformed\" pe manifest for file {0:s} : {1:s}", Application.Filepath, Manifest);
-            Console.Error.WriteLine("[x] Exception : {0:s}", Exception);
-            return;
+            Console.Error.WriteLine($"[x] \"Malformed\" pe manifest for file {filepath} : {Manifest}");
+            Console.Error.WriteLine($"[x] Exception : {error}");
         }
-
-        Console.WriteLine(XmlManifest);
+        else
+        {
+            Console.WriteLine(XmlManifest);
+        }
     }
-
-    public string Manifest;
-    public XDocument XmlManifest;
-
-    // stays private in order not end up in the json output
-    private PE Application;
-    private string Exception;
 }
 
-class PEImports : IPrettyPrintable
+sealed class PEImports(PE image) : IPrettyPrintable
 {
-    public PEImports(PE _Application)
-    {
-        Application = _Application;
-        Imports = Application.GetImports();
-    }
+    public List<PeImportDll> Imports { get; } = image.GetImports();
 
     public void PrettyPrint()
     {
-        Console.WriteLine("[-] Import listing for file : {0}", Application.Filepath);
-
-        foreach (PeImportDll DllImport in Imports)
+        Console.WriteLine($"[-] Import listing for file : {image.Filepath}");
+        foreach (var dll in Imports)
         {
-            Console.WriteLine("Import from module {0:s} :", DllImport.Name);
-
-            foreach (PeImport Import in DllImport.ImportList)
+            Console.WriteLine($"Import from module {dll.Name} :");
+            foreach (var import in dll.ImportList)
             {
-                if (Import.ImportByOrdinal)
-                {
-                    Console.Write("\t Ordinal_{0:d} ", Import.Ordinal);
-                }
-                else
-                {
-                    Console.Write("\t Function {0:s}", Import.Name);
-                }
-                if (Import.DelayImport)
-                    Console.WriteLine(" (Delay Import)");
-                else
-                    Console.WriteLine("");
+                string symbol = import.ImportByOrdinal ? $"Ordinal_{import.Ordinal} " : $"Function {import.Name}";
+                Console.WriteLine($"\t {symbol}{(import.DelayImport ? " (Delay Import)" : "")}");
             }
         }
-
         Console.WriteLine("[-] Import listing done");
     }
-
-    public List<PeImportDll> Imports;
-    private PE Application;
 }
 
-class PEExports : IPrettyPrintable
+sealed class PEExports(PE image) : IPrettyPrintable
 {
-    public PEExports(PE _Application)
-    {
-        Application = _Application;
-        Exports = Application.GetExports();
-    }
+    public List<PeExport> Exports { get; } = image.GetExports();
 
     public void PrettyPrint()
     {
-        Console.WriteLine("[-] Export listing for file : {0}", Application.Filepath);
-
-        foreach (PeExport Export in Exports)
+        Console.WriteLine($"[-] Export listing for file : {image.Filepath}");
+        foreach (var export in Exports)
         {
-            Console.WriteLine("Export {0:d} :", Export.Ordinal);
-            Console.WriteLine("\t Name : {0:s}", Export.Name);
-            Console.WriteLine("\t VA : 0x{0:X}", (int)Export.VirtualAddress);
-            if (Export.ForwardedName.Length > 0)
-                Console.WriteLine("\t ForwardedName : {0:s}", Export.ForwardedName);
+            Console.WriteLine($"Export {export.Ordinal} :");
+            Console.WriteLine($"\t Name : {export.Name}");
+            Console.WriteLine($"\t VA : 0x{export.VirtualAddress:X}");
+            if (export.ForwardedName.Length > 0)
+                Console.WriteLine($"\t ForwardedName : {export.ForwardedName}");
         }
-
         Console.WriteLine("[-] Export listing done");
     }
-
-    public List<PeExport> Exports;
-    private PE Application;
 }
 
-
-class SxsDependencies : IPrettyPrintable
+sealed class SxsDependencies(PE image) : IPrettyPrintable
 {
-    public SxsDependencies(PE _Application)
-    {
-        Application = _Application;
-        SxS = SxsManifest.GetSxsEntries(Application);
-    }
+    public SxsEntries SxS { get; } = SxsManifest.GetSxsEntries(image);
 
     public void PrettyPrint()
     {
-        Console.WriteLine("[-] sxs dependencies for executable : {0}", Application.Filepath);
+        Console.WriteLine($"[-] sxs dependencies for executable : {image.Filepath}");
         if (SxS.HasError)
         {
-            Console.WriteLine("[x] Error while parsing sxs dependencies for executable : {0}", Application.Filepath);
+            Console.WriteLine($"[x] Error while parsing sxs dependencies for executable : {image.Filepath}");
             return;
         }
+
         foreach (var entry in SxS)
         {
-            if (entry.Path.Contains("???"))
-            {
-                Console.WriteLine("  [x] {0:s} : {1:s}", entry.Name, entry.Path);
-            }
+            if (entry.Path == SxsEntry.UnresolvedPath)
+                Console.WriteLine($"  [x] {entry.Name} : {entry.Path}");
             else
-            {
-                Console.WriteLine("  [+] {0:s} : {1:s}", entry.Name, Path.GetFullPath(entry.Path));
-            }
+                Console.WriteLine($"  [+] {entry.Name} : {Path.GetFullPath(entry.Path)}");
         }
     }
-
-    public SxsEntries SxS;
-    private PE Application;
-
 }
-
-
-// Basic custom exception used to be able to differentiate between a "native" exception
-// and one that has been already catched, processed and rethrown
-public class RethrownException : Exception
-{
-    public RethrownException(Exception e)
-    : base(e.Message, e.InnerException)
-    {
-    }
-
-}
-
 
 internal static class ManagedReferences
 {
     public static List<T> Read<T>(PE pe, Func<ModuleDefinition, IEnumerable<T>> getReferences)
     {
-        if (!pe.LoadSuccessful || !pe.IsClrDll())
+        if (!pe.IsClrDll())
             return [];
 
         try
         {
-            using var stream = NativeFile.OpenRead(pe.Filepath);
+            using var stream = File.OpenRead(pe.Filepath);
             // A standalone netmodule has CLR metadata but no assembly manifest.
             var module = ModuleDefinition.ReadModule(stream);
             using var owner = (IDisposable)module.Assembly ?? module;
@@ -292,68 +183,42 @@ internal static class ManagedReferences
             FindPe.IsExternalModuleReference(module.Assembly?.Name.Name, reference.Name)));
 }
 
-internal class PEModuleReferences : IPrettyPrintable
+sealed class PEModuleReferences(PE image) : IPrettyPrintable
 {
-    public PEModuleReferences(PE _Application)
-    {
-        Application = _Application;
-        ModuleReferences = ManagedReferences.Read(Application, module =>
-            module.ModuleReferences.Where(reference => reference.Name.Length > 0));
-    }
+    public IEnumerable<ModuleReference> ModuleReferences { get; } = ManagedReferences.Read(image,
+        module => module.ModuleReferences.Where(reference => reference.Name.Length > 0));
 
     public void PrettyPrint()
     {
-        Console.WriteLine("[-] Module references listing for file : {0}", Application.Filepath);
-
-        foreach (ModuleReference moduleReference in ModuleReferences)
-        {
-            Console.WriteLine("-{0:s}", moduleReference.Name);
-        }
-
+        Console.WriteLine($"[-] Module references listing for file : {image.Filepath}");
+        foreach (var reference in ModuleReferences)
+            Console.WriteLine($"-{reference.Name}");
         Console.WriteLine("[-] Import listing done");
     }
-
-    private PE Application;
-
-    public IEnumerable<ModuleReference> ModuleReferences { get; }
 }
 
-internal class PEAssemblyReferences : IPrettyPrintable
+sealed class PEAssemblyReferences(PE image) : IPrettyPrintable
 {
-    public PEAssemblyReferences(PE _Application)
-    {
-        Application = _Application;
-
-        AssemblyReferences = ManagedReferences.Read(Application, module => module.AssemblyReferences);
-    }
+    public IEnumerable<AssemblyNameReference> AssemblyReferences { get; } =
+        ManagedReferences.Read(image, module => module.AssemblyReferences);
 
     public void PrettyPrint()
     {
-        Console.WriteLine("[-] Assembly references listing for file : {0}", Application.Filepath);
-
-        using var Resolver = new ManagedAssemblySearch(Application.Filepath).CreateResolver();
-        foreach (AssemblyNameReference assemblyReference in AssemblyReferences)
+        Console.WriteLine($"[-] Assembly references listing for file : {image.Filepath}");
+        using var resolver = new ManagedAssemblySearch(image.Filepath).CreateResolver();
+        foreach (var reference in AssemblyReferences)
         {
-            AssemblyDefinition definition;
             try
             {
-                definition = Resolver.Resolve(assemblyReference);
-                Console.WriteLine("-{0:s} : {1:s}", assemblyReference.Name, definition);
+                Console.WriteLine($"-{reference.Name} : {resolver.Resolve(reference)}");
             }
             catch (AssemblyResolutionException)
             {
-                Console.WriteLine("-{0:s}", assemblyReference.Name);
+                Console.WriteLine($"-{reference.Name}");
             }
-
-
         }
-
         Console.WriteLine("[-] Import listing done");
     }
-
-    private PE Application;
-
-    public IEnumerable<AssemblyNameReference> AssemblyReferences { get; }
 }
 
 class PeDependencyItem
@@ -368,8 +233,8 @@ class PeDependencyItem
 
     public PeDependencyItem(ModuleCacheKey key, ModuleSearchStrategy strategy, PeDependencyItem parent = null)
     {
-        ModuleName = key.Item1;
-        Filepath = key.Item2;
+        ModuleName = key.Name;
+        Filepath = key.Filepath;
         SearchStrategy = strategy;
         Parent = parent;
         Depth = parent == null ? 0 : parent.Depth + 1;
@@ -384,31 +249,12 @@ class PeDependencyItem
     }
 }
 
-sealed class ModuleCacheKey : Tuple<string, string>
-{
-    private static readonly StringComparer Comparer = StringComparer.OrdinalIgnoreCase;
-
-    public ModuleCacheKey(string Name, string Filepath)
-    : base(Name, Filepath == null ? null : Path.GetFullPath(Filepath))
-    {
-    }
-
-    public override bool Equals(object obj) =>
-        obj is ModuleCacheKey other && Comparer.Equals(Item1, other.Item1) && Comparer.Equals(Item2, other.Item2);
-
-    public override int GetHashCode() =>
-        (Comparer.GetHashCode(Item1), Comparer.GetHashCode(Item2 ?? string.Empty)).GetHashCode();
-}
-
 class ModuleEntries : Dictionary<ModuleCacheKey, PeDependencyItem>, IPrettyPrintable
 {
     public void PrettyPrint()
     {
-        foreach (var item in this.Values.OrderBy(module => module.SearchStrategy))
-        {
-            Console.WriteLine("[{0:s}] {1:s} : {2:s} ", item.SearchStrategy.ToString(), item.ModuleName, item.Filepath);
-        }
-
+        foreach (var item in Values.OrderBy(module => module.SearchStrategy))
+            Console.WriteLine($"[{item.SearchStrategy}] {item.ModuleName} : {item.Filepath} ");
     }
 }
 
@@ -418,15 +264,15 @@ class PeDependencies : IPrettyPrintable
     public readonly int MaxRecursion;
     public ModuleEntries GetModules { get; } = new();
 
-    private readonly PE rootPe;
-    private readonly SxsEntries sxsEntries;
+    private readonly BinaryCache cache;
+    private readonly ModuleResolver resolver;
     private readonly Queue<PeDependencyItem> pending = new();
     private readonly HashSet<string> expandedPaths = new(StringComparer.OrdinalIgnoreCase);
 
-    public PeDependencies(PE application, int recursionDepth)
+    public PeDependencies(BinaryCache cache, PE application, int recursionDepth)
     {
-        rootPe = application;
-        sxsEntries = SxsManifest.GetSxsEntries(application);
+        this.cache = cache;
+        resolver = new ModuleResolver(cache, application);
         MaxRecursion = recursionDepth;
 
         // Breadth-first discovery gives each file its shortest path before applying the depth limit.
@@ -437,7 +283,7 @@ class PeDependencies : IPrettyPrintable
             var item = pending.Dequeue();
             try
             {
-                ResolveDirectImports(item);
+                ResolveDirectImports(item, application);
             }
             catch (Exception ex)
             {
@@ -446,7 +292,7 @@ class PeDependencies : IPrettyPrintable
                 Console.Error.WriteLine("Modules backtrace:");
                 for (var parent = item.Parent; parent != null; parent = parent.Parent)
                     Console.Error.WriteLine(" - \"{0:s}\"", parent.Filepath);
-                throw new RethrownException(ex);
+                throw;
             }
         }
     }
@@ -470,140 +316,38 @@ class PeDependencies : IPrettyPrintable
         return branch;
     }
 
-    private void ResolveDirectImports(PeDependencyItem item)
+    private void ResolveDirectImports(PeDependencyItem item, PE application)
     {
-        PE module = BinaryCache.LoadPe(item.Filepath);
+        using var lease = item == Root ? null : cache.GetBinary(item.Filepath);
+        var module = item == Root ? application : lease.Module;
         if (module == null)
             return;
 
         HashSet<ModuleCacheKey> imports = [];
-        try
-        {
-            foreach (var import in module.GetImports())
-                AddImport(import.Name, isRequired: !import.IsDelayLoad());
+        foreach (var import in module.GetImports())
+            AddImport(import.Name, isRequired: !import.IsDelayLoad());
 
-            foreach (var reference in ManagedReferences.ReadModuleImports(module))
-                AddImport(reference.Name, isRequired: false, declaringAssembly: module);
-        }
-        finally
-        {
-            BinaryCache.ReleasePe(module);
-        }
+        foreach (var reference in ManagedReferences.ReadModuleImports(module))
+            AddImport(reference.Name, isRequired: false, isManaged: true);
 
-        void AddImport(string name, bool isRequired, PE declaringAssembly = null)
+        void AddImport(string name, bool isRequired, bool isManaged = false)
         {
-            var (strategy, resolved) = BinaryCache.ResolveImport(rootPe, name, sxsEntries, [],
-                Path.GetDirectoryName(rootPe.Filepath), isRequired, declaringAssembly, item.Filepath);
-            if (strategy == ModuleSearchStrategy.ApiSetWithoutHost)
+            using var resolved = resolver.ResolveImport(name, isRequired, item.Filepath, isManaged);
+            if (resolved.Strategy == ModuleSearchStrategy.ApiSetWithoutHost)
                 return;
 
-            var key = new ModuleCacheKey(name, resolved?.Filepath);
-            BinaryCache.ReleasePe(resolved);
+            var key = new ModuleCacheKey(name, resolved.Module?.Filepath);
             if (imports.Add(key))
-                item.Dependencies.Add(AddModule(key, strategy, item));
+                item.Dependencies.Add(AddModule(key, resolved.Strategy, item));
         }
     }
 
     public void PrettyPrint() => Root.PrettyPrint();
 }
 
-class Program
+static class Program
 {
-    public static void PrettyPrinter(IPrettyPrintable obj)
-    {
-        obj.PrettyPrint();
-    }
-
-    public static void JsonPrinter(IPrettyPrintable obj)
-    {
-        JsonSerializerSettings Settings = new JsonSerializerSettings
-        {
-            ReferenceLoopHandling = ReferenceLoopHandling.Serialize,
-            //PreserveReferencesHandling = PreserveReferencesHandling.Objects,
-        };
-
-        Console.WriteLine(JsonConvert.SerializeObject(obj, Formatting.Indented, Settings));
-    }
-
-    public static void DumpKnownDlls(Action<IPrettyPrintable> Printer)
-    {
-        NtKnownDlls KnownDlls = new NtKnownDlls();
-        Printer(KnownDlls);
-    }
-
-    public static void DumpApiSets(Action<IPrettyPrintable> Printer)
-    {
-        NtApiSet ApiSet = new NtApiSet();
-        Printer(ApiSet);
-    }
-
-    public static void DumpApiSets(PE Application, Action<IPrettyPrintable> Printer, int recursion_depth = 0)
-    {
-        NtApiSet ApiSet = new NtApiSet(Application);
-        Printer(ApiSet);
-    }
-
-    public static void DumpManifest(PE Application, Action<IPrettyPrintable> Printer, int recursion_depth = 0)
-    {
-        PEManifest Manifest = new PEManifest(Application);
-        Printer(Manifest);
-    }
-
-    public static void DecompressManifest(string filename)
-    {
-        using var stream = File.OpenRead(filename);
-        Console.WriteLine(SxsManifest.ReadManifest(stream));
-    }
-
-    public static void DumpSxsEntries(PE Application, Action<IPrettyPrintable> Printer, int recursion_depth = 0)
-    {
-        SxsDependencies SxsDeps = new SxsDependencies(Application);
-        Printer(SxsDeps);
-    }
-
-
-    public static void DumpExports(PE Pe, Action<IPrettyPrintable> Printer, int recursion_depth = 0)
-    {
-        PEExports Exports = new PEExports(Pe);
-        Printer(Exports);
-    }
-
-    public static void DumpImports(PE Pe, Action<IPrettyPrintable> Printer, int recursion_depth = 0)
-    {
-        PEImports Imports = new PEImports(Pe);
-        Printer(Imports);
-    }
-    public static void DumpAssemblyReferences(PE Pe, Action<IPrettyPrintable> Printer, int recursion_depth = 0)
-    {
-        PEAssemblyReferences AssemblyReferences = new PEAssemblyReferences(Pe);
-        Printer(AssemblyReferences);
-    }
-
-    public static void DumpModuleReferences(PE Pe, Action<IPrettyPrintable> Printer, int recursion_depth = 0)
-    {
-        PEModuleReferences ModuleReferences = new PEModuleReferences(Pe);
-        Printer(ModuleReferences);
-    }
-
-    public static void DumpDependencyChain(PE Pe, Action<IPrettyPrintable> Printer, int recursion_depth = 0)
-    {
-        PeDependencies Deps = new PeDependencies(Pe, recursion_depth);
-        Printer(Deps);
-    }
-
-    public static void DumpModules(PE Pe, Action<IPrettyPrintable> Printer, int recursion_depth = 0)
-    {
-        if (Printer == JsonPrinter)
-        {
-            Console.Error.WriteLine("Json output is not currently supported when dumping the dependency chain.");
-            return;
-        }
-
-        PeDependencies Deps = new PeDependencies(Pe, recursion_depth);
-        Printer(Deps.GetModules);
-    }
-
-    public static void DumpUsage()
+    private static void DumpUsage()
     {
         var Usage = @"Command line tool for dumping dependencies and various utilities.
 
@@ -617,7 +361,7 @@ Options :
   -cache : load and use binary cache in order to prevent dll file locking.
   -depth DEPTH : limit recursion depth when analysing loaded modules or dependency chain. Default value is infinite.
   -apisets : dump the system's ApiSet schema (api set dll -> host dll)
-  -knowndll : dump all the system's known dlls (x86 and x64)
+  -knowndll : dump the system's 32-bit and 64-bit known DLLs
   -wcpex WCPEX : decompress DCM manifest
   -apisetsdll <FILE> : dump the ApiSet schema from apisetschema <FILE> (api set dll -> host dll)
   -manifest <FILE> : dump <FILE> embedded manifest, if it exists.
@@ -632,87 +376,93 @@ Options :
         Console.WriteLine(Usage);
     }
 
-    static Action<IPrettyPrintable> GetObjectPrinter(bool export_as_json)
-    {
-        if (export_as_json)
-            return JsonPrinter;
-
-        return PrettyPrinter;
-    }
-
-
-    public delegate void DumpCommand(PE Application, Action<IPrettyPrintable> Printer, int recursion_depth = 0);
-
     static void Main(string[] args)
     {
-        // always the first call to make
         Phlib.InitializePhLib();
 
-        int recursion_depth = 0;
-        bool early_exit = false;
-        bool show_help = false;
-        bool export_as_json = false;
-        bool use_bin_cache = false;
-        DumpCommand command = null;
+        int depth = 0;
+        bool help = false, json = false, useCache = false;
+        string command = null;
+        string manifest = null;
+        var options = new OptionSet
+        {
+            { "h|help", _ => help = true },
+            { "json", _ => json = true },
+            { "cache", _ => useCache = true },
+            { "d|depth=", (int value) => depth = value },
+            { "wcpex=", value => manifest = value }
+        };
+        foreach (var name in new[] { "knowndll", "apisets", "apisetsdll", "manifest", "sxsentries",
+            "imports", "exports", "assemblyrefs", "modulerefs", "chain", "modules" })
+            options.Add(name, _ => command = name);
 
-        OptionSet opts = new OptionSet() {
-                        { "h|help",  "show this message and exit", v => show_help = v != null },
-                        { "json",  "Export results in json format", v => export_as_json = v != null },
-                        { "cache",  "load and use binary cache to prevent dll file locking", v => use_bin_cache = v != null },
-                        { "d|depth=",  "limit recursion depth when analysing loaded modules or dependency chain. Default value is infinite", (int v) =>  recursion_depth = v },
-                        { "knowndll", "List all known dlls", v => { DumpKnownDlls(GetObjectPrinter(export_as_json));  early_exit = true; } },
-                        { "apisets", "List apisets redirections", v => { DumpApiSets(GetObjectPrinter(export_as_json));  early_exit = true; } },
-                        { "wcpex=", "Decompress DCM manifest", v => { DecompressManifest(v);  early_exit = true; } },
-                        { "apisetsdll", "List apisets redirections from apisetschema <FILE>", v => command = DumpApiSets },
-                        { "manifest", "show manifest information embedded in <FILE>", v => command = DumpManifest },
-                        { "sxsentries", "dump all of <FILE>'s sxs dependencies", v => command = DumpSxsEntries },
-                        { "imports", "dump <FILE> imports", v => command = DumpImports },
-                        { "exports", "dump <FILE> exports", v => command = DumpExports },
-                        { "assemblyrefs", "dump <FILE> assemblyrefs", v => command = DumpAssemblyReferences},
-                        { "modulerefs", "dump <FILE> modulerefs", v => command = DumpModuleReferences},
-                        { "chain", "dump <FILE> whole dependency chain", v => command = DumpDependencyChain },
-                        { "modules", "dump <FILE> resolved modules", v => command = DumpModules },
-                    };
-
-        List<string> eps = opts.Parse(args);
-
-        if (early_exit)
-            return;
-
-        if ((show_help) || (args.Length == 0) || (command == null))
+        var files = options.Parse(args);
+        if (help || (command == null && manifest == null))
         {
             DumpUsage();
+            return;
+        }
+
+        if (manifest != null)
+        {
+            using var stream = File.OpenRead(manifest);
+            Console.WriteLine(SxsManifest.ReadManifest(stream));
+            return;
+        }
+        if (command is "knowndll" or "apisets")
+        {
+            Print(command == "knowndll" ? new NtKnownDlls() : new NtApiSet());
+            return;
+        }
+        if (files.Count == 0)
+        {
+            Console.Error.WriteLine($"[x] Command {command} needs to have a PE <FILE> argument");
+            DumpUsage();
+            return;
+        }
+
+        string path = files[0];
+        if (!File.Exists(path))
+        {
+            Console.Error.WriteLine($"[x] Could not find file {path} on disk");
             return;
         }
 
         // No CLI command displays checksum validity. Avoid scanning every byte on each import probe.
-        BinaryCache.InitializeBinaryCache(use_bin_cache, verifyChecksums: false);
-
-        if (eps.Count == 0)
+        using var cache = BinaryCache.Create(useCache, verifyChecksums: false);
+        using var root = cache.GetBinary(path);
+        if (root.Module is not { } pe)
         {
-            Console.Error.WriteLine("[x] Command {0:s} needs to have a PE <FILE> argument", command.Method.Name);
-            Console.Error.WriteLine("");
-
-            DumpUsage();
+            Console.Error.WriteLine($"[x] Could not load file {path} as a PE");
             return;
         }
 
-        string FileName = eps[0];
-        if (!NativeFile.Exists(FileName))
+        if (command == "modules" && json)
         {
-            Console.Error.WriteLine("[x] Could not find file {0:s} on disk", FileName);
+            Console.Error.WriteLine("Json output is not currently supported when dumping the dependency chain.");
             return;
         }
 
-        Debug.WriteLine("[-] Loading file {0:s} ", FileName);
-        PE Pe = new PE(FileName);
-        if (!Pe.Load(verifyChecksum: false))
+        Print(command switch
         {
-            Console.Error.WriteLine("[x] Could not load file {0:s} as a PE", FileName);
-            return;
+            "apisetsdll" => new NtApiSet(pe),
+            "manifest" => new PEManifest(pe),
+            "sxsentries" => new SxsDependencies(pe),
+            "imports" => new PEImports(pe),
+            "exports" => new PEExports(pe),
+            "assemblyrefs" => new PEAssemblyReferences(pe),
+            "modulerefs" => new PEModuleReferences(pe),
+            "chain" => new PeDependencies(cache, pe, depth),
+            "modules" => new PeDependencies(cache, pe, depth).GetModules,
+            _ => throw new ArgumentException($"Unknown command {command}")
+        });
+
+        void Print(IPrettyPrintable value)
+        {
+            if (json)
+                Console.WriteLine(JsonConvert.SerializeObject(value, Formatting.Indented));
+            else
+                value.PrettyPrint();
         }
-
-        command(Pe, GetObjectPrinter(export_as_json), recursion_depth);
-
     }
 }

@@ -1,3 +1,5 @@
+using System;
+using Dependencies.ClrPh;
 using NUnit.Framework;
 
 namespace Dependencies.Test;
@@ -6,14 +8,14 @@ namespace Dependencies.Test;
 [Parallelizable(ParallelScope.All)]
 public class DemanglerTests
 {
-    private static MicrosoftDemangler demangler;
+    private static PhSymbolProvider demangler;
 
     [OneTimeSetUp]
     public static void CreateSymbolProvider()
     {
         // Creating a provider initializes global DbgHelp state. The native library
         // synchronizes subsequent demangling calls, so the tests can share it.
-        demangler = new MicrosoftDemangler();
+        demangler = new PhSymbolProvider();
     }
 
     [OneTimeTearDown]
@@ -31,14 +33,18 @@ public class DemanglerTests
     [TestCase("?swap@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@IEAAXAEAV12@@Z", "protected: void __cdecl std::basic_streambuf<wchar_t,struct std::char_traits<wchar_t> >::swap(class std::basic_streambuf<wchar_t,struct std::char_traits<wchar_t> > & __ptr64) __ptr64")]
     public void DemanglesKnownMicrosoftSymbols(string decoratedName, string expectedName)
     {
-        Assert.That(demangler.Demangle(decoratedName), Is.EqualTo(expectedName));
+        var (method, name) = demangler.UndecorateName(decoratedName);
+        Assert.That(method, Is.EqualTo(CLRPH_DEMANGLER.Microsoft));
+        Assert.That(name, Is.EqualTo(expectedName));
     }
 
-    private sealed class MicrosoftDemangler : PhSymbolProvider
+    [TestCase("_Z3foov", CLRPH_DEMANGLER.Demumble, "foo()")]
+    [TestCase("DllCanUnloadNow", CLRPH_DEMANGLER.None, "")]
+    [TestCase("", CLRPH_DEMANGLER.None, "")]
+    public void SelectsDemanglerForGui(string decorated, CLRPH_DEMANGLER method, string expected)
     {
-        public string Demangle(string decoratedName)
-        {
-            return UndecorateNamePh(decoratedName);
-        }
+        var (selected, name) = demangler.UndecorateName(decorated);
+        Assert.That(selected, Is.EqualTo(method));
+        Assert.That(name, Is.EqualTo(expected));
     }
 }

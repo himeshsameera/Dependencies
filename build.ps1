@@ -73,9 +73,6 @@ $installationPath = & $vswhereCommand -prerelease -latest -property installation
 BuildAndTest Release x64
 BuildAndTest Debug x64
 
-BuildAndTest Release x86
-BuildAndTest Debug x86
-
 BuildAndTest Release ARM64
 BuildAndTest Debug ARM64
 
@@ -85,13 +82,13 @@ Invoke-WebRequest -Uri "https://github.com/winsiderss/systeminformer/releases/do
                   -OutFile "$processHackerDir.zip"
 Expand-Archive -LiteralPath "$processHackerDir.zip" -DestinationPath $processHackerDir -Force
 
-foreach ($pair in @(@("x64", "amd64"), @("x86", "i386"), @("ARM64", "arm64"))) {
+foreach ($pair in @(@("x64", "amd64"), @("ARM64", "arm64"))) {
   $platform, $processHackerPlatform = $pair
 
   $archiveName = "$buildDir/dependencies_v${version}_$platform.zip"
   Info "Create zip archive '$archiveName'"
 
-  $files = @(Get-ChildItem -Path "$buildDir/$platform/Release/DependenciesGui/*" -File -Exclude "*.pdb"
+  $files = @(Get-ChildItem -Path "$buildDir/$platform/Release/DependenciesGui/*" -File -Include "*.dll", "Dependencies*.exe", "Dependencies*.exe.config"
              Get-Item -LiteralPath "$processHackerDir/$processHackerPlatform/peview.exe")
 
   Compress-Archive -LiteralPath $files.FullName `

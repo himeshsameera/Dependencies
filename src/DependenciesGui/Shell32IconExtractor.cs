@@ -1,176 +1,61 @@
 using System;
-using System.Windows;
-using System.Windows.Data;
-using System.Drawing;
-using System.Windows.Media.Imaging;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media.Imaging;
 using Microsoft.Win32.SafeHandles;
-
-using Dependencies.ClrPh;
 
 namespace Dependencies;
 
-/// <summary>
-/// Summary description for ShellIcon.  Get a small or large Icon with an easy C# function call
-/// that returns a 32x32 or 16x16 System.Drawing.Icon depending on which function you call
-/// either GetSmallIcon(string fileName) or GetLargeIcon(string fileName)
-/// </summary>
-public static class ShellIcon
+internal static class ShellIcon
 {
-    [StructLayout(LayoutKind.Sequential)]
-    public struct SHFILEINFO
+    private const uint SHGFI_ICON = 0x100;
+    private const uint SHGFI_SMALLICON = 0x1;
+
+    private static readonly BitmapSource Unknown = LoadImage("Question");
+    public static readonly BitmapSource Invalid = LoadImage("InvalidOverlay");
+    public static readonly BitmapSource DelayLoad = LoadImage("HourglassOverlay");
+    public static readonly BitmapSource ClrReference = LoadImage("ReferenceOverlay");
+
+    private static BitmapImage LoadImage(string name)
     {
-        public IntPtr hIcon;
-        public IntPtr iIcon;
-        public uint dwAttributes;
+        var image = new BitmapImage(new Uri($"pack://application:,,,/DependenciesGui;component/Images/{name}.png"));
+        image.Freeze();
+        return image;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct ShellFileInfo
+    {
+        public IntPtr Icon;
+        public int Index;
+        public uint Attributes;
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
-        public string szDisplayName;
+        public string DisplayName;
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)]
-        public string szTypeName;
-    };
-
-    class Win32
-    {
-        public const uint SHGFI_ICON = 0x100;
-        public const uint SHGFI_LARGEICON = 0x0; // 'Large icon
-        public const uint SHGFI_SMALLICON = 0x1; // 'Small icon
-
-        [DllImport("shell32.dll")]
-        public static extern IntPtr SHGetFileInfo(string pszPath, uint dwFileAttributes, ref SHFILEINFO psfi, uint cbSizeFileInfo, uint uFlags);
-
-        [DllImport("User32.dll")]
-        public static extern int DestroyIcon(IntPtr hIcon);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        public static extern bool Wow64DisableWow64FsRedirection(ref IntPtr ptr);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        public static extern bool Wow64RevertWow64FsRedirection(IntPtr ptr);
-
-        [DllImport("kernel32.dll", SetLastError = true, CallingConvention = CallingConvention.Winapi)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool IsWow64Process(
-            [In] IntPtr processHandle,
-            [Out, MarshalAs(UnmanagedType.Bool)] out bool wow64Process
-        );
+        public string TypeName;
     }
 
-    static ShellIcon()
-    {
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr SHGetFileInfo(string path, uint attributes, out ShellFileInfo info, int size, uint flags);
 
+    [DllImport("user32.dll")]
+    private static extern bool DestroyIcon(IntPtr icon);
+
+    private sealed class IconHandle : SafeHandleZeroOrMinusOneIsInvalid
+    {
+        public IconHandle(IntPtr value) : base(ownsHandle: true) => SetHandle(value);
+        protected override bool ReleaseHandle() => DestroyIcon(handle);
     }
 
-    public static Icon GetSmallIcon(string fileName)
+    public static BitmapSource GetSmallIcon(string path)
     {
-        return GetIcon(fileName, Win32.SHGFI_SMALLICON);
-    }
+        if (!File.Exists(path) || SHGetFileInfo(path, 0, out var info, Marshal.SizeOf<ShellFileInfo>(),
+            SHGFI_ICON | SHGFI_SMALLICON) == IntPtr.Zero)
+            return Unknown;
 
-    public static Icon GetLargeIcon(string fileName)
-    {
-        return GetIcon(fileName, Win32.SHGFI_LARGEICON);
-    }
-
-    private static Icon GetIcon(string fileName, uint flags)
-    {
-        bool bIsWow64;
-        SHFILEINFO shinfo = new SHFILEINFO();
-
-        // Check if calling process is 32-bit
-        SafeProcessHandle processHandle = System.Diagnostics.Process.GetCurrentProcess().SafeHandle;
-        if (!Win32.IsWow64Process(processHandle.DangerousGetHandle(), out bIsWow64))
-        {
-            return null;
-        }
-
-        // Force ignoring folder redirection
-        IntPtr OldRedirectionValue = new IntPtr();
-        if (bIsWow64)
-        {
-            Win32.Wow64DisableWow64FsRedirection(ref OldRedirectionValue);
-        }
-
-        IntPtr hImgSmall = Win32.SHGetFileInfo(fileName, 0, ref shinfo, (uint)Marshal.SizeOf(shinfo), Win32.SHGFI_ICON | flags);
-
-        if (bIsWow64)
-        {
-            Win32.Wow64RevertWow64FsRedirection(OldRedirectionValue);
-        }
-
-        if (hImgSmall == (IntPtr)0x00)
-        {
-            return null;
-        }
-
-        Icon icon = (Icon)System.Drawing.Icon.FromHandle(shinfo.hIcon).Clone();
-        Win32.DestroyIcon(shinfo.hIcon);
-        return icon;
-    }
-}
-
-public class ImageToHeaderConverter : IValueConverter
-{
-    public object Convert(object value, Type targetType, object parameter, System.Globalization.CultureInfo culture)
-    {
-        string Filepath = (string)value;
-        Icon icon = ShellIcon.GetSmallIcon(Filepath);
-
-        if (NativeFile.Exists(Filepath) && (icon != null))
-        {
-            return System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(
-                        icon.Handle,
-                        new Int32Rect(0, 0, icon.Width, icon.Height),
-                        BitmapSizeOptions.FromEmptyOptions());
-        }
-
-        return "Images/Question.png";
-    }
-
-    public object ConvertBack(object value, Type targetType, object parameter, System.Globalization.CultureInfo culture)
-    {
-        throw new NotImplementedException();
-    }
-}
-
-public class OverlayImageToHeaderConverter : IValueConverter
-{
-    public object Convert(object value, Type targetType, object parameter, System.Globalization.CultureInfo culture)
-    {
-        ModuleFlag Flags = (ModuleFlag)value;
-
-        // ext-ms api are considered optional
-        if (((Flags & ModuleFlag.NotFound) != 0) && ((Flags & ModuleFlag.ApiSetExt) == 0))
-        {
-            return "Images/InvalidOverlay.png";
-        }
-
-        bool DelayLoadModule = (Flags & ModuleFlag.DelayLoad) != 0;
-        if (DelayLoadModule)
-        {
-            return "Images/HourglassOverlay.png";
-        }
-
-        // How to handle delay-load + missing import?
-        if ((Flags & ModuleFlag.MissingImports) != 0)
-        {
-            return "Images/InvalidOverlay.png";
-        }
-
-        if ((Flags & ModuleFlag.SXSManifestError) != 0)
-        {
-            return "Images/InvalidOverlay.png";
-        }
-
-        bool ClrAssembly = (Flags & ModuleFlag.ClrReference) != 0;
-        if (ClrAssembly)
-        {
-            return "Images/ReferenceOverlay.png";
-        }
-
-        return null;
-    }
-
-    public object ConvertBack(object value, Type targetType, object parameter, System.Globalization.CultureInfo culture)
-    {
-        throw new NotImplementedException();
+        using var icon = new IconHandle(info.Icon);
+        return Imaging.CreateBitmapSourceFromHIcon(icon.DangerousGetHandle(), Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
     }
 }

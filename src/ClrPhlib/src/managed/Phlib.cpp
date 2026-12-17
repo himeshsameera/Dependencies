@@ -1,138 +1,65 @@
 #include "ClrPhlib.h"
-#include "UnmanagedPh.h"
 #include "ApiSet.h"
-
-
 #include <phnative.h>
 #include <ntpsapi.h>
 
+using namespace Dependencies::ClrPh;
 
-using namespace Dependencies;
-using namespace ClrPh;
-
-// Private : build the known dlls list
-List<String^>^ BuildKnownDllList(_In_ bool Wow64Dlls);
-static bool bInitializedPhLib = false;
-
-
-bool Phlib::InitializePhLib()
+static BOOLEAN NTAPI AddKnownDll(PPH_STRINGREF name, PPH_STRINGREF type, PVOID context)
 {
-    if (!bInitializedPhLib)
+    static PH_STRINGREF section = { sizeof(L"Section") - sizeof(UNICODE_NULL), const_cast<PWSTR>(L"Section") };
+    if (PhCompareStringRef(&section, type, TRUE) == 0)
     {
-        bInitializedPhLib = NT_SUCCESS(PhInitializePhLib());
+        auto result = *static_cast<List<String^>^*>(context);
+        result->Add(gcnew String(name->Buffer, 0, static_cast<int>(name->Length / sizeof(WCHAR))));
     }
-
-    KnownDll64List = BuildKnownDllList(false);
-    KnownDll32List = BuildKnownDllList(true);
-
-    return bInitializedPhLib;
-}
-
-BOOLEAN NTAPI PhEnumDirectoryObjectsCallback(
-    _In_ PPH_STRINGREF Name,
-    _In_ PPH_STRINGREF TypeName,
-    _In_opt_ PVOID Context
-)
-{
-    static PH_STRINGREF SectionTypeName = {
-        sizeof(L"Section") - sizeof(UNICODE_NULL),
-        const_cast<PWSTR>(L"Section")
-    };
-    List<String^>^ ReturnList = ((List<String^>^*) Context)[0];
-
-    if (!PhCompareStringRef(&SectionTypeName, TypeName, TRUE)) {
-        ReturnList->Add(gcnew String(Name->Buffer));
-    }
-
     return TRUE;
 }
 
-List<String^>^ BuildKnownDllList(_In_ bool Wow64Dlls)
+static List<String^>^ BuildKnownDllList(const wchar_t* directory)
 {
-    List<String^>^ ReturnList = gcnew List<String^>();
-
-    HANDLE KnownDllDir = INVALID_HANDLE_VALUE;
-    OBJECT_ATTRIBUTES oa;
+    auto result = gcnew List<String^>();
     UNICODE_STRING name;
-    NTSTATUS status;
+    RtlInitUnicodeString(&name, directory);
+    OBJECT_ATTRIBUTES attributes;
+    InitializeObjectAttributes(&attributes, &name, 0, nullptr, nullptr);
 
-    RtlInitUnicodeString(&name, Wow64Dlls ? L"\\KnownDlls32" : L"\\KnownDlls");
-
-
-    InitializeObjectAttributes(
-        &oa,
-        &name,
-        0,
-        NULL,
-        NULL
-    );
-
-    status = NtOpenDirectoryObject(
-        &KnownDllDir,
-        DIRECTORY_QUERY,
-        &oa
-    );
-
-
-    if (!NT_SUCCESS(status)) {
-        return ReturnList;
-    }
-
-    status = PhEnumDirectoryObjects(
-        KnownDllDir,
-        (PPH_ENUM_DIRECTORY_OBJECTS) PhEnumDirectoryObjectsCallback,
-        (PVOID) &ReturnList
-    );
-
-    if (!NT_SUCCESS(status)) {
-        return ReturnList;
-    }
-
-    ReturnList->Sort();
-    return ReturnList;
-}
-
-List<String^>^ Phlib::GetKnownDlls(_In_ bool Wow64Dlls)
-{
-    if (Wow64Dlls){
-        return Phlib::KnownDll32List;
-    }
-
-    return Phlib::KnownDll64List;
-}
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-PDEPENDENCIES_API_SET_NAMESPACE GetApiSetNamespace()
-{
-    ULONG   ReturnLength;
-    PROCESS_BASIC_INFORMATION ProcessInformation;
-    PDEPENDENCIES_API_SET_NAMESPACE apiSetMap = NULL;
-
-    //  Retrieve PEB address
-    if (!NT_SUCCESS(NtQueryInformationProcess(
-        GetCurrentProcess(),
-        ProcessBasicInformation,
-        &ProcessInformation,
-        sizeof(PROCESS_BASIC_INFORMATION),
-        &ReturnLength
-    )))
+    HANDLE handle;
+    if (NT_SUCCESS(NtOpenDirectoryObject(&handle, DIRECTORY_QUERY, &attributes)))
     {
-        return NULL;
+        PhEnumDirectoryObjects(handle, AddKnownDll, &result);
+        NtClose(handle);
+        result->Sort();
     }
-
-    //  Parsing PEB structure and locating api set map
-    PPEB peb = static_cast<PPEB>(ProcessInformation.PebBaseAddress);
-    apiSetMap =  reinterpret_cast<PDEPENDENCIES_API_SET_NAMESPACE>(peb->ApiSetMap);
-
-    return apiSetMap;
+    return result;
 }
 
-#ifdef __cplusplus
+bool Phlib::InitializePhLib()
+{
+    if (KnownDll64List != nullptr)
+        return true;
+    if (!NT_SUCCESS(PhInitializePhLib()))
+        return false;
+
+    KnownDll32List = BuildKnownDllList(L"\\KnownDlls32");
+    KnownDll64List = BuildKnownDllList(L"\\KnownDlls");
+    return true;
 }
-#endif
+
+List<String^>^ Phlib::GetKnownDlls(bool wow64Dlls)
+{
+    return wow64Dlls ? KnownDll32List : KnownDll64List;
+}
+
+static const DEPENDENCIES_API_SET_NAMESPACE* GetApiSetNamespace()
+{
+    PROCESS_BASIC_INFORMATION process{};
+    if (!NT_SUCCESS(NtQueryInformationProcess(GetCurrentProcess(), ProcessBasicInformation,
+        &process, sizeof(process), nullptr)))
+        return nullptr;
+
+    return reinterpret_cast<const DEPENDENCIES_API_SET_NAMESPACE*>(process.PebBaseAddress->ApiSetMap);
+}
 
 void ApiSetTarget::AddMapping(String^ importer, String^ host)
 {
@@ -162,9 +89,8 @@ struct ApiSetSchemaImpl
     static ApiSetSchema^ ParseApiSetSchema(DEPENDENCIES_API_SET_NAMESPACE const * apiSetMap);
 
 private:
-    // private implementation of ApiSet schema parsing
-    static ApiSetSchema^ GetApiSetSchemaV2(API_SET_NAMESPACE_V2 const * map);
-    static ApiSetSchema^ GetApiSetSchemaV4(API_SET_NAMESPACE_V4 const * map);
+    template<typename Values, typename Map>
+    static ApiSetSchema^ GetLegacySchema(const Map& map);
     static ApiSetSchema^ GetApiSetSchemaV6(API_SET_NAMESPACE_V6 const * map);
 };
 
@@ -183,17 +109,11 @@ public:
     List<KeyValuePair<String^, ApiSetTarget^>>^ GetAll() override { return All; }
     ApiSetTarget^ Lookup(String^ name) override
     {
-        // TODO : check if ext- is not present on win7 and 8.1
-        if (!name->StartsWith("api-", System::StringComparison::CurrentCultureIgnoreCase))
+        if (!name->StartsWith("api-", StringComparison::OrdinalIgnoreCase))
             return nullptr;
 
-        // Force lowercase name
-        name = name->ToLower();
-
-        // remove "api-" or "ext-" prefix
-        name = name->Substring(4);
-
-        // Note: The list is initially alphabetically sorted!!!
+        // V2 and V4 omit the prefix and store the contracts in alphabetical order.
+        name = name->Substring(4)->ToLowerInvariant();
         auto min = 0;
         auto max = All->Count - 1;
         while (min <= max)
@@ -201,7 +121,7 @@ public:
             auto const cur = (min + max) / 2;
             auto pair = All[cur];
 
-            if (name->StartsWith(pair.Key, System::StringComparison::CurrentCultureIgnoreCase))
+            if (name->StartsWith(pair.Key, StringComparison::Ordinal))
                 return pair.Value;
 
             if (String::CompareOrdinal(name, pair.Key) < 0)
@@ -213,54 +133,20 @@ public:
     }
 };
 
-ApiSetSchema^ ApiSetSchemaImpl::GetApiSetSchemaV2(API_SET_NAMESPACE_V2 const * const map)
+template<typename Values, typename Map>
+ApiSetSchema^ ApiSetSchemaImpl::GetLegacySchema(const Map& map)
 {
-    auto const base = reinterpret_cast<ULONG_PTR>(map);
-    auto const schema = gcnew V2V4ApiSetSchema();
-    for (auto it = map->Array, eit = it + map->Count; it < eit; ++it)
+    const auto base = reinterpret_cast<ULONG_PTR>(&map);
+    auto schema = gcnew V2V4ApiSetSchema();
+    for (const auto& entry : std::span(map.Array, map.Count))
     {
-        // Retrieve DLLs names implementing the contract
-        auto const targets = gcnew ApiSetTarget();
-        auto const value_entry = reinterpret_cast<PAPI_SET_VALUE_ENTRY_V2>(base + it->DataOffset);
-        for (auto it2 = value_entry->Redirections, eit2 = it2 + value_entry->NumberOfRedirections; it2 < eit2; ++it2)
-        {
-            AddApiSetMapping(targets, base, *it2);
-        }
+        auto targets = gcnew ApiSetTarget();
+        const auto* values = reinterpret_cast<const Values*>(base + entry.DataOffset);
+        for (const auto& redirect : std::span(values->Redirections, values->NumberOfRedirections))
+            AddApiSetMapping(targets, base, redirect);
 
-        // Retrieve api min-win contract name
-        auto const name_buffer = reinterpret_cast<PWCHAR>(base + it->NameOffset);
-        auto const name = gcnew String(name_buffer, 0, it->NameLength / sizeof(WCHAR));
-
-        // force storing lowercase variant for comparison
-        auto const lower_name = name->ToLower();
-
-        schema->All->Add(KeyValuePair<String^, ApiSetTarget^>(lower_name, targets));
-    }
-    return schema;
-}
-
-ApiSetSchema^ ApiSetSchemaImpl::GetApiSetSchemaV4(API_SET_NAMESPACE_V4 const * const map)
-{
-    auto const base = reinterpret_cast<ULONG_PTR>(map);
-    auto const schema = gcnew V2V4ApiSetSchema();
-    for (auto it = map->Array, eit = it + map->Count; it < eit; ++it)
-    {
-        // Retrieve DLLs names implementing the contract
-        auto const targets = gcnew ApiSetTarget();
-        auto const value_entry = reinterpret_cast<PAPI_SET_VALUE_ENTRY_V4>(base + it->DataOffset);
-        for (auto it2 = value_entry->Redirections, eit2 = it2 + value_entry->NumberOfRedirections; it2 < eit2; ++it2)
-        {
-            AddApiSetMapping(targets, base, *it2);
-        }
-
-        // Retrieve api min-win contract name
-        auto const name_buffer = reinterpret_cast<PWCHAR>(base + it->NameOffset);
-        auto const name = gcnew String(name_buffer, 0, it->NameLength / sizeof(WCHAR));
-
-        // force storing lowercase variant for comparison
-        auto const lower_name = name->ToLower();
-
-        schema->All->Add(KeyValuePair<String^, ApiSetTarget^>(lower_name, targets));
+        auto name = gcnew String(reinterpret_cast<PWCHAR>(base + entry.NameOffset), 0, entry.NameLength / sizeof(WCHAR));
+        schema->All->Add(KeyValuePair<String^, ApiSetTarget^>(name->ToLowerInvariant(), targets));
     }
     return schema;
 }
@@ -289,22 +175,19 @@ ApiSetSchema^ ApiSetSchemaImpl::GetApiSetSchemaV6(API_SET_NAMESPACE_V6 const * c
 {
     auto const base = reinterpret_cast<ULONG_PTR>(map);
     auto const schema = gcnew V6ApiSetSchema();
-    for (auto it = reinterpret_cast<PAPI_SET_NAMESPACE_ENTRY_V6>(map->EntryOffset + base), eit = it + map->Count; it < eit; ++it)
+    const auto* entries = reinterpret_cast<const API_SET_NAMESPACE_ENTRY_V6*>(base + map->EntryOffset);
+    for (const auto& entry : std::span(entries, map->Count))
     {
-        // Iterate over all the host dll for this contract
-        auto const targets = gcnew ApiSetTarget();
-        for (auto it2 = static_cast<_API_SET_VALUE_ENTRY_V6*const>(reinterpret_cast<PAPI_SET_VALUE_ENTRY_V6>(base + it->ValueOffset)), eit2 = it2 + it->ValueCount; it2 < eit2; ++it2)
-        {
-            AddApiSetMapping(targets, base, *it2);
-        }
+        auto targets = gcnew ApiSetTarget();
+        const auto* values = reinterpret_cast<const API_SET_VALUE_ENTRY_V6*>(base + entry.ValueOffset);
+        for (const auto& value : std::span(values, entry.ValueCount))
+            AddApiSetMapping(targets, base, value);
 
-        // Retrieve api min-win contract name
-        auto const name_buffer = reinterpret_cast<PWCHAR>(base + it->NameOffset);
-        auto const name = gcnew String(name_buffer, 0, it->NameLength / sizeof(WCHAR));
-        auto const hash_name = gcnew String(name_buffer, 0, it->HashedLength / sizeof(WCHAR));
-
+        const auto* buffer = reinterpret_cast<const WCHAR*>(base + entry.NameOffset);
+        auto name = gcnew String(buffer, 0, entry.NameLength / sizeof(WCHAR));
+        auto hashName = gcnew String(buffer, 0, entry.HashedLength / sizeof(WCHAR));
         schema->All->Add(KeyValuePair<String^, ApiSetTarget^>(name->ToLowerInvariant(), targets));
-        schema->TargetsByHashName[hash_name] = targets;
+        schema->TargetsByHashName[hashName] = targets;
     }
     return schema;
 }
@@ -323,12 +206,15 @@ ApiSetSchema^ Phlib::GetApiSetSchema()
 
 ApiSetSchema^ PE::GetApiSetSchema()
 {
-    PH_MAPPED_IMAGE mappedImage = m_Impl->m_PvMappedImage;
+    if (!LoadSuccessful)
+        return gcnew EmptyApiSetSchema();
+
+    const auto& mappedImage = m_Impl->image;
     for (auto n = 0u; n < mappedImage.NumberOfSections; ++n)
     {
         IMAGE_SECTION_HEADER const & section = mappedImage.Sections[n];
         if (strncmp(".apiset", reinterpret_cast<char const*>(section.Name), IMAGE_SIZEOF_SHORT_NAME) == 0)
-            return ApiSetSchemaImpl::ParseApiSetSchema(reinterpret_cast<PDEPENDENCIES_API_SET_NAMESPACE>(PTR_ADD_OFFSET(mappedImage.ViewBase, section.PointerToRawData)));
+            return ApiSetSchemaImpl::ParseApiSetSchema(reinterpret_cast<const DEPENDENCIES_API_SET_NAMESPACE*>(PTR_ADD_OFFSET(mappedImage.ViewBase, section.PointerToRawData)));
     }
     return gcnew EmptyApiSetSchema();
 }
@@ -342,10 +228,10 @@ ApiSetSchema^ ApiSetSchemaImpl::ParseApiSetSchema(DEPENDENCIES_API_SET_NAMESPACE
     switch (apiSetMap->Version)
     {
         case 2: // Win7
-            return GetApiSetSchemaV2(&apiSetMap->ApiSetNameSpaceV2);
+            return GetLegacySchema<API_SET_VALUE_ENTRY_V2>(apiSetMap->ApiSetNameSpaceV2);
 
         case 4: // Win8.1
-            return GetApiSetSchemaV4(&apiSetMap->ApiSetNameSpaceV4);
+            return GetLegacySchema<API_SET_VALUE_ENTRY_V4>(apiSetMap->ApiSetNameSpaceV4);
 
         case 6: // Win10
             return GetApiSetSchemaV6(&apiSetMap->ApiSetNameSpaceV6);

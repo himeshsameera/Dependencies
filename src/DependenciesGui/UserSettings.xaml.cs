@@ -1,12 +1,16 @@
 using System;
-using System.Windows;
-using System.Windows.Forms;
 using System.Collections.Generic;
-using System.Windows.Media;
-using System.Windows.Controls;
-using System.Windows.Documents;
 using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Input;
 using System.Windows.Markup;
+using System.Windows.Media;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Dependencies.Properties;
+using Microsoft.Win32;
 
 namespace Dependencies;
 
@@ -19,8 +23,7 @@ internal static class NameDictionaryHelper
         XmlLanguage userLanguage = XmlLanguage.GetLanguage(CultureInfo.CurrentUICulture.IetfLanguageTag);
 
         // Look for an exact match.
-        string name;
-        if (nameDictionary.TryGetValue(userLanguage, out name))
+        if (nameDictionary.TryGetValue(userLanguage, out var name))
         {
             return name;
         }
@@ -32,34 +35,6 @@ internal static class NameDictionaryHelper
         foreach (KeyValuePair<XmlLanguage, string> pair in nameDictionary)
         {
             int relatedness = GetRelatedness(pair.Key, userLanguage);
-            if (relatedness > bestRelatedness)
-            {
-                bestRelatedness = relatedness;
-                bestName = pair.Value;
-            }
-        }
-
-        return bestName;
-    }
-
-    public static string GetDisplayName(IDictionary<CultureInfo, string> nameDictionary)
-    {
-        // Look for an exact match.
-        string name;
-        if (nameDictionary.TryGetValue(CultureInfo.CurrentUICulture, out name))
-        {
-            return name;
-        }
-
-        // No exact match; return the name for the most closely related language.
-        int bestRelatedness = -1;
-        string bestName = string.Empty;
-
-        XmlLanguage userLanguage = XmlLanguage.GetLanguage(CultureInfo.CurrentUICulture.IetfLanguageTag);
-
-        foreach (KeyValuePair<CultureInfo, string> pair in nameDictionary)
-        {
-            int relatedness = GetRelatedness(XmlLanguage.GetLanguage(pair.Key.IetfLanguageTag), userLanguage);
             if (relatedness > bestRelatedness)
             {
                 bestRelatedness = relatedness;
@@ -106,14 +81,7 @@ internal static class NameDictionaryHelper
     private static string TrimSuffix(string tag)
     {
         int i = tag.LastIndexOf('-');
-        if (i > 0)
-        {
-            return tag.Substring(0, i);
-        }
-        else
-        {
-            return tag;
-        }
+        return i > 0 ? tag.Substring(0, i) : tag;
     }
 
     private static bool IsPrefixOf(string prefix, string tag)
@@ -124,239 +92,99 @@ internal static class NameDictionaryHelper
     }
 }
 
-internal class FontFamilyListItem : TextBlock, IComparable
+public enum TreeBuildMode
 {
-    private string _displayName;
+    ChildOnly,
+    RecursiveOnlyOnDirectImports,
+    Recursive
+}
 
-    public FontFamilyListItem(FontFamily fontFamily)
+public sealed class FontChoice(FontFamily family)
+{
+    public string Name { get; } = NameDictionaryHelper.GetDisplayName(family.FamilyNames);
+
+    // Keep symbol font names legible in the preview.
+    public FontFamily Preview { get; } = family.GetTypefaces().Any(t => t.TryGetGlyphTypeface(out var face) && face.Symbol)
+        ? SystemFonts.MessageFontFamily : family;
+}
+
+public sealed partial class UserSettingsViewModel : ObservableObject
+{
+    public TreeBuildMode[] TreeModes { get; } = (TreeBuildMode[])Enum.GetValues(typeof(TreeBuildMode));
+    public List<FontChoice> FontChoices { get; } = Fonts.SystemFontFamilies
+        .Select(family => new FontChoice(family)).OrderBy(font => font.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+
+    [ObservableProperty]
+    private string peViewerPath = Settings.Default.PeViewerPath;
+
+    [ObservableProperty]
+    private bool useCache = Settings.Default.BinaryCacheOptionValue;
+
+    [ObservableProperty]
+    private int treeDepth = Settings.Default.TreeDepth;
+
+    [ObservableProperty]
+    private TreeBuildMode treeMode;
+
+    [ObservableProperty]
+    private FontChoice selectedFont;
+
+    public UserSettingsViewModel()
     {
-        _displayName = GetDisplayName(fontFamily);
+        if (Enum.TryParse<TreeBuildMode>(Settings.Default.TreeBuildBehaviour, out var mode))
+            TreeMode = mode;
+        string name = NameDictionaryHelper.GetDisplayName(new FontFamily(Settings.Default.Font).FamilyNames);
+        SelectedFont = FontChoices.Find(choice => choice.Name == name);
+    }
 
-        this.FontFamily = fontFamily;
-        this.Text = _displayName;
-        this.ToolTip = _displayName;
-
-        // In the case of symbol font, apply the default message font to the text so it can be read.
-        if (IsSymbolFont(fontFamily))
+    [RelayCommand]
+    private void Browse()
+    {
+        var dialog = new OpenFileDialog
         {
-            TextRange range = new TextRange(this.ContentStart, this.ContentEnd);
-            range.ApplyPropertyValue(TextBlock.FontFamilyProperty, SystemFonts.MessageFontFamily);
-        }
+            Filter = "Executables and DLLs|*.exe;*.dll|All files|*.*",
+            InitialDirectory = Path.GetDirectoryName(PeViewerPath)
+        };
+        if (dialog.ShowDialog() == true)
+            PeViewerPath = dialog.FileName;
     }
 
-    public override string ToString()
+    public void Save()
     {
-        return _displayName;
-    }
-
-    int IComparable.CompareTo(object obj)
-    {
-        return string.Compare(_displayName, obj.ToString(), true, CultureInfo.CurrentCulture);
-    }
-
-    internal static bool IsSymbolFont(FontFamily fontFamily)
-    {
-        foreach (Typeface typeface in fontFamily.GetTypefaces())
-        {
-            GlyphTypeface face;
-            if (typeface.TryGetGlyphTypeface(out face))
-            {
-                return face.Symbol;
-            }
-        }
-        return false;
-    }
-
-    internal static string GetDisplayName(FontFamily family)
-    {
-        return NameDictionaryHelper.GetDisplayName(family.FamilyNames);
+        var settings = Settings.Default;
+        settings.PeViewerPath = PeViewerPath;
+        settings.TreeDepth = TreeDepth;
+        settings.TreeBuildBehaviour = TreeMode.ToString();
+        settings.BinaryCacheOptionValue = UseCache;
+        if (SelectedFont != null)
+            settings.Font = SelectedFont.Name;
     }
 }
 
 public partial class UserSettings : Window
 {
-    private string PeviewerPath;
-    private ICollection<FontFamily> _familyCollection;          // see FamilyCollection property
-    private FontFamily SelectedFontFamily;
+    public UserSettingsViewModel Preferences { get; } = new();
 
     public UserSettings()
     {
         InitializeComponent();
-
-        TreeBuildCombo.ItemsSource = Enum.GetValues(typeof(TreeBuildingBehaviour.DependencyTreeBehaviour));
-        BinaryCacheCombo.ItemsSource = Enum.GetValues(typeof(BinaryCacheOption.BinaryCacheOptionValue));
-        PeviewerPath = Dependencies.Properties.Settings.Default.PeViewerPath;
-
+        DataContext = this;
+        if (Preferences.SelectedFont != null)
+            FontFamilyList.ScrollIntoView(Preferences.SelectedFont);
     }
 
-    protected override void OnInitialized(EventArgs e)
+    [RelayCommand]
+    private void Cancel() => Close();
+
+    [RelayCommand]
+    private void Save()
     {
-        base.OnInitialized(e);
-        InitializeFontFamilyList();
-
-        SelectedFontFamily = new FontFamily(Dependencies.Properties.Settings.Default.Font);
-        SelectListItem(FontFamilyList, FontFamilyListItem.GetDisplayName(SelectedFontFamily));
-        FontFamilyList.SelectionChanged += new SelectionChangedEventHandler(fontFamilyList_SelectionChanged);
+        if (Preferences.UseCache != Settings.Default.BinaryCacheOptionValue)
+            MessageBox.Show(this, "Restart Dependencies to apply the new binary caching preference.");
+        Preferences.Save();
+        Close();
     }
 
-    private void OnCancel(object sender, RoutedEventArgs e)
-    {
-        this.Close();
-    }
-
-    private void OnValidate(object sender, RoutedEventArgs e)
-    {
-        // Update defaults
-        Dependencies.Properties.Settings.Default.PeViewerPath = PeviewerPath;
-
-        int TreeDepth = Dependencies.Properties.Settings.Default.TreeDepth;
-        if (Int32.TryParse(TreeDepthValue.Text, out TreeDepth))
-        {
-            Dependencies.Properties.Settings.Default.TreeDepth = TreeDepth;
-        }
-
-
-        if (TreeBuildCombo.SelectedItem != null)
-        {
-            Dependencies.Properties.Settings.Default.TreeBuildBehaviour = TreeBuildCombo.SelectedItem.ToString();
-        }
-
-        if (BinaryCacheCombo.SelectedItem != null)
-        {
-            bool newValue = (bool)(new BinaryCacheOption()).ConvertBack(BinaryCacheCombo.SelectedItem, null, null, null);
-
-            if (Dependencies.Properties.Settings.Default.BinaryCacheOptionValue != newValue)
-            {
-                System.Windows.MessageBox.Show("The binary caching preference has been modified, you need to restart Dependencies for the modifications to be actually reloaded.");
-            }
-
-            Dependencies.Properties.Settings.Default.BinaryCacheOptionValue = newValue;
-        }
-
-
-        Dependencies.Properties.Settings.Default.Font = FontFamilyListItem.GetDisplayName(SelectedFontFamily);
-        this.Close();
-    }
-
-    private bool SelectListItem(System.Windows.Controls.ListBox list, object value)
-    {
-        ItemCollection itemList = list.Items;
-
-        // Perform a binary search for the item.
-        int first = 0;
-        int limit = itemList.Count;
-
-        while (first < limit)
-        {
-            int i = first + (limit - first) / 2;
-            IComparable item = (IComparable)(itemList[i]);
-            int comparison = item.CompareTo(value);
-            if (comparison < 0)
-            {
-                // Value must be after i
-                first = i + 1;
-            }
-            else if (comparison > 0)
-            {
-                // Value must be before i
-                limit = i;
-            }
-            else
-            {
-                // Exact match; select the item.
-                list.SelectedIndex = i;
-                itemList.MoveCurrentToPosition(i);
-                list.ScrollIntoView(itemList[i]);
-                return true;
-            }
-        }
-
-        // Not an exact match; move current position to the nearest item but don't select it.
-        if (itemList.Count > 0)
-        {
-            int i = Math.Min(first, itemList.Count - 1);
-            itemList.MoveCurrentToPosition(i);
-            list.ScrollIntoView(itemList[i]);
-        }
-
-        return false;
-    }
-
-    public ICollection<FontFamily> FontFamilyCollection
-    {
-        get
-        {
-            return (_familyCollection == null) ? Fonts.SystemFontFamilies : _familyCollection;
-        }
-
-        set
-        {
-            if (value != _familyCollection)
-            {
-                _familyCollection = value;
-            }
-        }
-    }
-
-    private void fontFamilyList_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        FontFamilyListItem item = FontFamilyList.SelectedItem as FontFamilyListItem;
-        if (item != null)
-        {
-            SelectedFontFamily = item.FontFamily;
-        }
-    }
-
-    private void InitializeFontFamilyList()
-    {
-        ICollection<FontFamily> familyCollection = FontFamilyCollection;
-        if (familyCollection != null)
-        {
-            FontFamilyListItem[] items = new FontFamilyListItem[familyCollection.Count];
-
-            int i = 0;
-
-            foreach (FontFamily family in familyCollection)
-            {
-                items[i++] = new FontFamilyListItem(family);
-            }
-
-            Array.Sort<FontFamilyListItem>(items);
-
-            foreach (FontFamilyListItem item in items)
-            {
-                FontFamilyList.Items.Add(item);
-            }
-        }
-    }
-
-    private void OnPeviewerPathSettingChange(object sender, RoutedEventArgs e)
-    {
-        string programPath = Dependencies.Properties.Settings.Default.PeViewerPath;
-
-        OpenFileDialog InputFileNameDlg = new OpenFileDialog()
-        {
-            Filter = "exe files (*.exe, *.dll)| *.exe;*.dll; | All files (*.*)|*.*",
-            FilterIndex = 0,
-            RestoreDirectory = true,
-            InitialDirectory = System.IO.Path.GetDirectoryName(programPath)
-        };
-
-
-        if (InputFileNameDlg.ShowDialog() != System.Windows.Forms.DialogResult.OK)
-            return;
-
-        PeviewerPath = InputFileNameDlg.FileName;
-    }
-
-    private void NumericOnly(System.Object sender, System.Windows.Input.TextCompositionEventArgs e)
-    {
-        e.Handled = IsTextNumeric(e.Text);
-    }
-
-    private static bool IsTextNumeric(string str)
-    {
-        System.Text.RegularExpressions.Regex reg = new System.Text.RegularExpressions.Regex("[^0-9]+");
-        return reg.IsMatch(str);
-    }
+    private void NumericOnly(object sender, TextCompositionEventArgs e) =>
+        e.Handled = e.Text.Any(c => c is < '0' or > '9');
 }

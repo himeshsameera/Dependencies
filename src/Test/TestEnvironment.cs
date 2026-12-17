@@ -1,7 +1,5 @@
 using System;
 using System.IO;
-using System.Threading;
-using System.Threading.Tasks;
 using CliWrap;
 using CliWrap.Buffered;
 using CliWrap.Builders;
@@ -21,7 +19,6 @@ public class TestEnvironment
     {
         // Native initialization changes process-wide state; finish it before any tests run.
         Assert.That(Phlib.InitializePhLib(), Is.True, "Could not initialize phlib.");
-        BinaryCache.InitializeBinaryCache(false);
     }
 
     public static string TestDataPath(string fileName)

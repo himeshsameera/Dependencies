@@ -12,10 +12,8 @@ namespace Dependencies::ClrPh {
 #pragma region ENUMS
 public enum class CLRPH_ARCH
 {
-    x86,
-    x64,
-    WOW64,
-    ARM64
+    x64 = 1,
+    ARM64 = 3
 };
 
 public enum class CLRPH_DEMANGLER
@@ -24,8 +22,7 @@ public enum class CLRPH_DEMANGLER
     Demumble,
     LLVMItanium,
     LLVMMicrosoft,
-    Microsoft,
-    Default         // Synthetic demangler using all the previous ones
+    Microsoft
 };
 #pragma endregion ENUMS
 
@@ -54,24 +51,21 @@ public:
 public ref class Phlib {
 public:
 
-    // Return the arch is which ClrPhLib runs.
+    // Architecture of the running analyzer.
     static CLRPH_ARCH GetClrPhArch();
 
-    // Imitialize Process Hacker's phlib internal data
+    // Initialize Process Hacker's phlib internal data
     // Must be called before any other API (kinda like OleInitialize).
     static bool InitializePhLib();
 
-    // Return the list of knwown dll for this system
+    // Return the list of known DLLs for this system
     static List<String^>^ GetKnownDlls(_In_ bool Wow64Dlls);
 
+    static ApiSetSchema^ GetApiSetSchema();
+
+private:
     static List<String^>^ KnownDll64List;
     static List<String^>^ KnownDll32List;
-
-
-    // Return the Api Set schema:
-    // NB: Api set resolution rely on hash buckets who
-    // can contains more entries than this schema.
-    static ApiSetSchema^ GetApiSetSchema();
 };
 
 public ref struct PeImport {
@@ -82,10 +76,8 @@ public ref struct PeImport {
     Boolean ImportByOrdinal;
     Boolean DelayImport;
 
-    PeImport(const PPH_MAPPED_IMAGE_IMPORT_DLL importDll, size_t Index);
-    PeImport(PeImport ^ other);
-    ~PeImport();
-
+internal:
+    PeImport(const PH_MAPPED_IMAGE_IMPORT_ENTRY& entry, String^ moduleName, bool delayImport);
 };
 
 public ref struct PeImportDll {
@@ -95,21 +87,10 @@ public:
     Int64 NumberOfEntries;
     List<PeImport^>^ ImportList;
 
-    // constructors
-    PeImportDll(const PPH_MAPPED_IMAGE_IMPORTS &PvMappedImports, size_t ImportDllIndex);
-    PeImportDll(PeImportDll ^ other);
-
-    // destructors
-    ~PeImportDll();
-
-    // getters
     bool IsDelayLoad();
 
-protected:
-    !PeImportDll();
-
-private:
-    PPH_MAPPED_IMAGE_IMPORT_DLL ImportDll;
+internal:
+    PeImportDll(PH_MAPPED_IMAGE_IMPORTS* imports, ULONG index);
 };
 
 public ref struct PeExport {
@@ -119,23 +100,16 @@ public ref struct PeExport {
     Int64   VirtualAddress;
     String ^  ForwardedName;
 
-    PeExport();
-    PeExport(PeExport ^ other);
-    ~PeExport();
-
-    static PeExport^ FromMapimg(const UnmanagedPE& refPe, size_t Index);
-
+internal:
+    static PeExport^ FromMapimg(PH_MAPPED_IMAGE_EXPORTS* exports, ULONG index);
 };
 
 public ref struct PeProperties {
     Int16 Machine;
-    DateTime ^ Time;
-    Int16 Magic;
 
     Int64 ImageBase;
     Int32  SizeOfImage;
     Int64 EntryPoint;
-
 
     Int32 Checksum;
     Boolean ChecksumVerified;
@@ -145,11 +119,9 @@ public ref struct PeProperties {
     Tuple<Int16, Int16> ^SubsystemVersion;
 
     Int16 Characteristics;
-    Int16 DllCharacteristics;
 
     UInt64 FileSize;
 };
-
 
 // C# visible class representing a parsed PE file
 public ref class PE
@@ -164,19 +136,13 @@ public:
     // The header checksum is always available. Only use CorrectChecksum when ChecksumVerified is true.
     bool Load(bool verifyChecksum);
 
-    // Unmapped the PE from memory
-    void Unload();
-
-    // Check if the PE is 32-bit
+    // Identify I386 inputs, including AnyCPU assemblies.
     bool IsWow64Dll();
 
-    // Check if the PE is 32-bit
-    bool IsArm32Dll();
-
-    // Check if the PE is a dot net
+    // Check for a CLR header.
     bool IsClrDll();
 
-    // return the processorArchiture of PE
+    // Architecture of the input image.
     String^ GetProcessor();
     bool CheckProcessor(String^ ProcessorArch);
 
@@ -205,9 +171,6 @@ public:
 protected:
     // Deallocate the native object on the finalizer just in case no destructor is called
     !PE();
-
-    // Initalize PeProperties struct once the PE has been loaded into memory
-    bool InitProperties();
 
 private:
 

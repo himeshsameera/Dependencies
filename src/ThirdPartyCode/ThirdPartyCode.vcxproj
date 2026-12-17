@@ -5,10 +5,6 @@
       <Configuration>Debug</Configuration>
       <Platform>x64</Platform>
     </ProjectConfiguration>
-    <ProjectConfiguration Include="Debug|Win32">
-      <Configuration>Debug</Configuration>
-      <Platform>Win32</Platform>
-    </ProjectConfiguration>
     <ProjectConfiguration Include="Debug|ARM64">
       <Configuration>Debug</Configuration>
       <Platform>ARM64</Platform>
@@ -16,10 +12,6 @@
     <ProjectConfiguration Include="Release|x64">
       <Configuration>Release</Configuration>
       <Platform>x64</Platform>
-    </ProjectConfiguration>
-    <ProjectConfiguration Include="Release|Win32">
-      <Configuration>Release</Configuration>
-      <Platform>Win32</Platform>
     </ProjectConfiguration>
     <ProjectConfiguration Include="Release|ARM64">
       <Configuration>Release</Configuration>
@@ -42,16 +34,13 @@
     <DisableFastUpToDateCheck>true</DisableFastUpToDateCheck>
     <ThirdPartyDefinitions Condition="'$(Configuration)' == 'Debug'">DEBUG;_DEBUG</ThirdPartyDefinitions>
     <ThirdPartyDefinitions Condition="'$(Configuration)' != 'Debug'">NDEBUG</ThirdPartyDefinitions>
-    <ThirdPartyDefinitions Condition="'$(Platform)' == 'Win32'">WIN32;$(ThirdPartyDefinitions)</ThirdPartyDefinitions>
-    <ThirdPartyDefinitions Condition="'$(Platform)' == 'x64' or '$(Platform)' == 'ARM64'">WIN64;$(ThirdPartyDefinitions)</ThirdPartyDefinitions>
   </PropertyGroup>
   <ItemDefinitionGroup>
     <PreBuildEvent>
       <Command>powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(ProjectDir)GetThirdPartySources.ps1" -Destination "$(ThirdPartySourcesDir)"</Command>
     </PreBuildEvent>
     <ClCompile>
-      <PreprocessorDefinitions>$(ThirdPartyDefinitions);_WINDOWS;_PHLIB_;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <CallingConvention>StdCall</CallingConvention>
+      <PreprocessorDefinitions>WIN64;$(ThirdPartyDefinitions);_WINDOWS;_PHLIB_;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <SDLCheck>false</SDLCheck>
     </ClCompile>
   </ItemDefinitionGroup>
@@ -135,20 +124,10 @@
   <ItemGroup>
     <ClCompile Include="$(ThirdPartySourcesDir)\demumble\third_party\libcxxabi\cxa_demangle.cpp">
       <PreprocessorDefinitions>_LIBCXXABI_FUNC_VIS=;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <CallingConvention>Cdecl</CallingConvention>
     </ClCompile>
-    <ClCompile Include="$(ThirdPartySourcesDir)\demumble\third_party\wine\undname.c">
-      <CallingConvention>Cdecl</CallingConvention>
-    </ClCompile>
-    <ClCompile Include="$(ThirdPartySourcesDir)\llvm-demangle\lib\Demangle\ItaniumDemangle.cpp">
-      <CallingConvention>Cdecl</CallingConvention>
-    </ClCompile>
-    <ClCompile Include="$(ThirdPartySourcesDir)\llvm-demangle\lib\Demangle\MicrosoftDemangle.cpp">
-      <CallingConvention>Cdecl</CallingConvention>
-    </ClCompile>
-    <ClCompile Include="$(ThirdPartySourcesDir)\llvm-demangle\lib\Demangle\MicrosoftDemangleNodes.cpp">
-      <CallingConvention>Cdecl</CallingConvention>
-    </ClCompile>
+    <ClCompile Include="$(ThirdPartySourcesDir)\llvm-demangle\lib\Demangle\ItaniumDemangle.cpp" />
+    <ClCompile Include="$(ThirdPartySourcesDir)\llvm-demangle\lib\Demangle\MicrosoftDemangle.cpp" />
+    <ClCompile Include="$(ThirdPartySourcesDir)\llvm-demangle\lib\Demangle\MicrosoftDemangleNodes.cpp" />
     <None Include="GetThirdPartySources.ps1" />
     <None Include="LibSxS.patch" />
     <None Include="ProcessHacker.patch" />

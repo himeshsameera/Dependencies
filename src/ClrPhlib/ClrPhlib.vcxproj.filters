@@ -33,12 +33,6 @@
     <ClInclude Include="include\ApiSet.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="include\NativeFile.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="include\UnmanagedSymPrv.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
     <ClInclude Include="include\ClrPhSymbolProvider.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -48,9 +42,6 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="src\unmanaged\UnmanagedPE.cpp">
-      <Filter>Source Files\Unmanaged</Filter>
-    </ClCompile>
-    <ClCompile Include="src\unmanaged\UnmanagedSymPrv.cpp">
       <Filter>Source Files\Unmanaged</Filter>
     </ClCompile>
     <ClCompile Include="src\managed\PE.cpp">
@@ -67,12 +58,6 @@
     </ClCompile>
     <ClCompile Include="src\managed\PhSymbolProvider.cpp">
       <Filter>Source Files\Managed</Filter>
-    </ClCompile>
-    <ClCompile Include="src\managed\NativeFile.cpp">
-      <Filter>Source Files\Managed</Filter>
-    </ClCompile>
-    <ClCompile Include="src\unmanaged\demangle.cpp">
-      <Filter>Source Files\Unmanaged</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>

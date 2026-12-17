@@ -9,12 +9,10 @@
         <!-- Import themes for Dragablz forms -->
         <ResourceDictionary Source="pack://application:,,,/Dragablz;component/Themes/Generic.xaml" />
 
-        <!-- Import themes for FilterControl forms -->
-        <ResourceDictionary Source="pack://application:,,,/DependenciesGui;component/FilterControl/FilterControl.generic.xaml" />
-
         <!-- Import themes for DependencyCustomListView forms -->
         <ResourceDictionary Source="pack://application:,,,/DependenciesGui;component/DependencyCustomListView.xaml" />
       </ResourceDictionary.MergedDictionaries>
+      <BooleanToVisibilityConverter x:Key="BooleanToVisibility" />
     </ResourceDictionary>
   </Application.Resources>
   <JumpList.JumpList>

@@ -605,9 +605,6 @@ public class CommandLineTests
     [Test]
     public void AnyCpuExecutableAcceptsOnlyArchitectureNeutralI386Netmodules()
     {
-        if (!Environment.Is64BitOperatingSystem)
-            Assert.Ignore("The AnyCPU executable needs a 64-bit host for this test.");
-
         string directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))).FullName;
         try
         {

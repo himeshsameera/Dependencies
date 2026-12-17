@@ -1,106 +1,36 @@
 #include "ClrPhlib.h"
-#include "UnmanagedPh.h"
 
+using namespace Dependencies::ClrPh;
 
-using namespace Dependencies;
-using namespace ClrPh;
-
-
-PeImport::PeImport(
-    _In_ const PPH_MAPPED_IMAGE_IMPORT_DLL importDll,
-    _In_ size_t Index
-)
+PeImport::PeImport(const PH_MAPPED_IMAGE_IMPORT_ENTRY& entry, String^ moduleName, bool delayImport)
+    : Hint(entry.NameHint), Ordinal(entry.Ordinal), Name(gcnew String(entry.Name)), ModuleName(moduleName),
+      ImportByOrdinal(entry.Name == nullptr), DelayImport(delayImport)
 {
-    PH_MAPPED_IMAGE_IMPORT_ENTRY importEntry;
+}
 
-    if (NT_SUCCESS(PhGetMappedImageImportEntry((PPH_MAPPED_IMAGE_IMPORT_DLL) importDll, (ULONG)Index, &importEntry)))
+PeImportDll::PeImportDll(PH_MAPPED_IMAGE_IMPORTS* imports, ULONG index)
+{
+    PH_MAPPED_IMAGE_IMPORT_DLL dll{};
+    ImportList = gcnew List<PeImport^>();
+    if (!NT_SUCCESS(PhGetMappedImageImportDll(imports, index, &dll)))
     {
-        this->Hint = importEntry.NameHint;
-        this->Ordinal = importEntry.Ordinal;
-        this->DelayImport = (importDll->Flags) & PH_MAPPED_IMAGE_DELAY_IMPORTS;
-        this->Name = gcnew String(importEntry.Name);
-        this->ModuleName = gcnew String(importDll->Name);
-        this->ImportByOrdinal = (importEntry.Name == nullptr);
-    }
-
-
-}
-
-PeImport::PeImport(
-    _In_ PeImport ^ other
-)
-{
-    this->Hint = other->Hint;
-    this->Ordinal = other->Ordinal;
-    this->DelayImport = other->DelayImport;
-    this->Name = String::Copy(other->Name);
-    this->ModuleName = String::Copy(other->ModuleName);
-    this->ImportByOrdinal = other->ImportByOrdinal;
-}
-
-PeImport::~PeImport()
-{
-}
-
-
-PeImportDll::PeImportDll(
-    _In_ const PPH_MAPPED_IMAGE_IMPORTS &PvMappedImports,
-    _In_ size_t ImportDllIndex
-)
-: ImportDll (new PH_MAPPED_IMAGE_IMPORT_DLL)
-{
-    ImportList = gcnew Collections::Generic::List<PeImport^>();
-
-    if (!NT_SUCCESS(PhGetMappedImageImportDll(PvMappedImports, (ULONG)ImportDllIndex, ImportDll)))
-    {
-        Flags = 0;
-        Name = gcnew String("## PeImportDll error: Invalid DllName ##");
-        NumberOfEntries = 0;
+        Name = "## PeImportDll error: Invalid DllName ##";
         return;
     }
 
-    Flags = ImportDll->Flags;
-    Name = gcnew String(ImportDll->Name);
-    NumberOfEntries = ImportDll->NumberOfEntries;
-
-    for (size_t IndexImport = 0; IndexImport < (size_t) NumberOfEntries; IndexImport++)
+    Flags = dll.Flags;
+    Name = gcnew String(dll.Name);
+    NumberOfEntries = dll.NumberOfEntries;
+    const bool delayImport = IsDelayLoad();
+    for (ULONG i = 0; i < dll.NumberOfEntries; ++i)
     {
-        ImportList->Add(gcnew PeImport(ImportDll, IndexImport));
+        PH_MAPPED_IMAGE_IMPORT_ENTRY entry{};
+        if (NT_SUCCESS(PhGetMappedImageImportEntry(&dll, i, &entry)))
+            ImportList->Add(gcnew PeImport(entry, Name, delayImport));
     }
 }
-
-PeImportDll::~PeImportDll()
-{
-    delete ImportDll;
-}
-
-PeImportDll::!PeImportDll()
-{
-    delete ImportDll;
-}
-
-PeImportDll::PeImportDll(
-    _In_ PeImportDll ^ other
-)
-: ImportDll(new PH_MAPPED_IMAGE_IMPORT_DLL)
-{
-    ImportList = gcnew Collections::Generic::List<PeImport^>();
-
-    memcpy(ImportDll, other->ImportDll, sizeof(PH_MAPPED_IMAGE_IMPORT_DLL));
-
-    Flags = other->Flags;
-    Name = String::Copy(other->Name);
-    NumberOfEntries = other->NumberOfEntries;
-
-    for (size_t IndexImport = 0; IndexImport < (size_t)NumberOfEntries; IndexImport++)
-    {
-        ImportList->Add(gcnew PeImport(other->ImportList[(int) IndexImport]));
-    }
-
-}
-
 
 bool PeImportDll::IsDelayLoad()
 {
-    return this->Flags & PH_MAPPED_IMAGE_DELAY_IMPORTS;
+    return (Flags & PH_MAPPED_IMAGE_DELAY_IMPORTS) != 0;
 }

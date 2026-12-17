@@ -1,107 +1,90 @@
 using System;
-using System.Collections.Generic;
-using System.Windows.Controls;
-using System.Windows.Input;
-using System.Diagnostics;
+using System.ComponentModel;
+using System.Linq;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Documents;
+using System.Windows.Input;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Wpf.Util;
 
 namespace Dependencies;
 
-/// <summary>
-/// DependencyImportList  Filterable ListView for displaying exports.
-/// @TODO(Make this a template user control in order to share it between Modeules, Imports and Exports)
-/// </summary>
-[TemplatePart(Name = PART_SearchBar, Type = typeof(FilterControl))]
+public interface IFilterable
+{
+    string FilterName { get; }
+}
+
+[INotifyPropertyChanged]
 public partial class DependencyCustomListView : ListView
 {
+    private GridViewSort sortGlyph;
 
-    private const string PART_SearchBar = "PART_SearchBar";
-    public FilterControl SearchBar = null;
+    [ObservableProperty]
+    private string filterText = "";
+
+    [ObservableProperty]
+    private bool isSearchVisible;
 
     public DependencyCustomListView()
     {
-        this.KeyDown += new KeyEventHandler(OnListViewKeyDown);
+        AddHandler(GridViewColumnHeader.ClickEvent, new RoutedEventHandler(SortColumn));
+        InputBindings.Add(new KeyBinding(CopySelectedCommand, Key.C, ModifierKeys.Control));
+        InputBindings.Add(new KeyBinding(FindCommand, Key.F, ModifierKeys.Control));
+        InputBindings.Add(new KeyBinding(ClearFilterCommand, Key.Escape, ModifierKeys.None));
     }
 
-
-    public static readonly DependencyProperty SearchListFilterProperty = DependencyProperty.Register(
-        "SearchListFilter", typeof(string), typeof(DependencyCustomListView), new PropertyMetadata(null));
-
-    public string SearchListFilter
+    partial void OnFilterTextChanged(string value)
     {
-        get { return (string)GetValue(SearchListFilterProperty); }
-        set { SetValue(SearchListFilterProperty, value); }
+        Items.Filter = string.IsNullOrEmpty(value) ? null :
+            row => row is IFilterable item && item.FilterName.IndexOf(value, StringComparison.OrdinalIgnoreCase) >= 0;
     }
 
-
-    public static readonly DependencyProperty CopyHandlerProperty = DependencyProperty.Register(
-        "CopyHandler", typeof(Func<object, string>), typeof(DependencyCustomListView), new PropertyMetadata(null));
-
-    public Func<object, string> CopyHandler
+    [RelayCommand]
+    private void Find()
     {
-        get { return (Func<object, string>)GetValue(CopyHandlerProperty); }
-        set { SetValue(CopyHandlerProperty, value); }
-    }
-
-    public override void OnApplyTemplate()
-    {
-        base.OnApplyTemplate();
-
-        AttachToVisualTree();
-    }
-
-    private void AttachToVisualTree()
-    {
-        SearchBar = GetTemplateChild(PART_SearchBar) as FilterControl;
-        SearchBar.TargetControl = this;
-    }
-
-    #region events handlers
-    protected virtual void OnListViewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
-    {
-        System.Windows.Controls.ListView ListView = sender as System.Windows.Controls.ListView;
-        bool CtrlKeyDown = Keyboard.IsKeyDown(System.Windows.Input.Key.LeftCtrl) || Keyboard.IsKeyDown(System.Windows.Input.Key.RightCtrl);
-        bool ShiftKeyDown = Keyboard.IsKeyDown(System.Windows.Input.Key.LeftShift) || Keyboard.IsKeyDown(System.Windows.Input.Key.RightShift);
-
-        Debug.WriteLine("[DependencyCustomListView] Key Pressed : " + e.Key + ". Ctrl Key down : " + CtrlKeyDown);
-        if ((e.Key == System.Windows.Input.Key.C) && CtrlKeyDown && !ShiftKeyDown)
+        IsSearchVisible = true;
+        if (GetTemplateChild("SearchBox") is TextBox box)
         {
-            List<string> StrToCopy = new List<string>();
-            foreach (object SelectItem in ListView.SelectedItems)
-            {
-                StrToCopy.Add(CopyHandler(SelectItem));
-            }
-
-            System.Windows.Clipboard.Clear();
-
-            // sometimes another process has "opened" the clipboard, so we need to wait for it
-            try
-            {
-                Clipboard.SetText(string.Join("\n", StrToCopy), TextDataFormat.Text);
-                return;
-            }
-            catch { }
+            box.Focus();
+            box.SelectAll();
         }
+    }
 
-        else if ((e.Key == System.Windows.Input.Key.F) && CtrlKeyDown)
-        {
-            if (this.SearchBar != null)
-            {
-                this.SearchBar.Visibility = System.Windows.Visibility.Visible;
-                this.SearchBar.Focus();
-            }
+    [RelayCommand]
+    private void ClearFilter()
+    {
+        FilterText = "";
+        IsSearchVisible = false;
+        Focus();
+    }
 
+    [RelayCommand]
+    private void CopySelected() => ClipboardHelper.CopyText(string.Join("\n", SelectedItems.Cast<object>()));
+
+    private void SortColumn(object sender, RoutedEventArgs e)
+    {
+        if (e.OriginalSource is not GridViewColumnHeader { Column: { } column } header ||
+            GridViewSort.GetPropertyName(column) is not { Length: > 0 } property)
             return;
-        }
 
-        else if (e.Key == Key.Escape)
+        bool descending = Items.SortDescriptions.Count > 0 &&
+            Items.SortDescriptions[0] == new SortDescription(property, ListSortDirection.Ascending);
+        ClearSort();
+        Items.SortDescriptions.Add(new SortDescription(property,
+            descending ? ListSortDirection.Descending : ListSortDirection.Ascending));
+        sortGlyph = new GridViewSort(header, descending);
+        AdornerLayer.GetAdornerLayer(header)?.Add(sortGlyph);
+    }
+
+    public void ClearSort()
+    {
+        Items.SortDescriptions.Clear();
+        if (sortGlyph != null)
         {
-            if (this.SearchBar != null)
-            {
-                this.SearchBar.Clear();
-            }
+            AdornerLayer.GetAdornerLayer(sortGlyph.AdornedElement)?.Remove(sortGlyph);
+            sortGlyph = null;
         }
     }
-    #endregion events handlers
-
 }

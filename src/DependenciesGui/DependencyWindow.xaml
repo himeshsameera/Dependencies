@@ -9,24 +9,6 @@
          d:DesignHeight="600"
          d:DesignWidth="600">
 
-  <TabItem.Resources>
-    <local:ImageToHeaderConverter x:Key="img" />
-    <local:OverlayImageToHeaderConverter x:Key="img_overlay" />
-
-    <!-- Hide/Show the status bar based on a global switch -->
-    <local:BooleanToVisibilityConverter x:Key="BooleanToVisibility" />
-
-    <Style x:Key="LeftAlignHeaderText"
-           TargetType="{x:Type GridViewColumnHeader}">
-      <Setter Property="HorizontalContentAlignment"
-              Value="Left"></Setter>
-      <Setter Property="Padding"
-              Value="5,0,0,0"></Setter>
-    </Style>
-
-  </TabItem.Resources>
-
-
   <Grid x:Name="ResizeElemGrid"
         Margin="0,0,0,0">
     <Grid.RowDefinitions>
@@ -51,190 +33,65 @@
                 Padding="0"
                 SelectedItemChanged="OnTreeViewSelectedItemChanged">
 
+        <TreeView.InputBindings>
+          <KeyBinding Gesture="Ctrl+M" Command="{Binding FindModuleInListCommand}"
+                      CommandParameter="{Binding SelectedItem.Module, ElementName=DllTreeView}" />
+          <KeyBinding Gesture="Ctrl+C" Command="{Binding SelectedItem.Module.CopyFilePathCommand, ElementName=DllTreeView}" />
+          <KeyBinding Gesture="Ctrl+Shift+C" Command="{Binding SelectedItem.Module.CopyFileCommand, ElementName=DllTreeView}" />
+          <KeyBinding Gesture="Alt+Enter" Command="{Binding SelectedItem.Module.OpenPeviewerCommand, ElementName=DllTreeView}" />
+          <KeyBinding Gesture="Shift+Enter" Command="{Binding SelectedItem.Module.OpenNewAppCommand, ElementName=DllTreeView}" />
+        </TreeView.InputBindings>
+
         <TreeView.Resources>
-          <RoutedUICommand x:Key="DoExpandAllNodes"
-                           Text="Expand All" />
-          <RoutedUICommand x:Key="DoCollapseAllNodes"
-                           Text="Collapse All" />
-          <RoutedUICommand x:Key="DoFindModuleInList"
-                           Text="Highlight Matching Module In List" />
-          <RoutedUICommand x:Key="CopyFilePath"
-                           Text="Copy File Path" />
-          <RoutedUICommand x:Key="CopyFile"
-                           Text="Copy File" />
-          <RoutedUICommand x:Key="OpenInExplorer"
-                           Text="Open in File Explorer" />
-          <RoutedUICommand x:Key="OpenNewApp"
-                           Text="View Module in separate application" />
-          <RoutedUICommand x:Key="OpenPeviewer"
-                           Text="View Module in Peviewer" />
-
-          <ContextMenu x:Key="TreeItemContextMenu">
+          <ContextMenu x:Key="TreeItemContextMenu" DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
             <MenuItem Header="Highlight Matching Module In List"
-                      Command="{StaticResource DoFindModuleInList}"
-                      CommandParameter="{Binding RelativeSource={RelativeSource  AncestorLevel=1,AncestorType=TreeViewItem,Mode=FindAncestor}}"
-                      InputGestureText="Ctrl+M"
-                      IsEnabled="True" />
-            <Separator Height="3"
-                       Margin="-1,0,0,0" />
-            <MenuItem Header="Copy File Path"
-                      Command="{StaticResource CopyFilePath}"
-                      Background="WhiteSmoke"
-                      InputGestureText="Ctrl+C"
-                      IsEnabled="True" />
-            <MenuItem Header="Copy File"
-                      Command="{StaticResource CopyFile}"
-                      Background="WhiteSmoke"
-                      InputGestureText="Ctrl+C"
-                      IsEnabled="True" />
-            <MenuItem Header="Open in File Explorer"
-                      Command="{StaticResource OpenInExplorer}"
-                      Background="WhiteSmoke"
-                      IsEnabled="True" />
-            <Separator Height="3"
-                       Margin="-1,0,0,0" />
+                      Command="{Binding PlacementTarget.Tag.FindModuleInListCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                      CommandParameter="{Binding}" InputGestureText="Ctrl+M" />
+            <Separator />
+            <MenuItem Header="Copy File Path" Command="{Binding CopyFilePathCommand}" InputGestureText="Ctrl+C" />
+            <MenuItem Header="Copy File" Command="{Binding CopyFileCommand}" InputGestureText="Ctrl+Shift+C" />
+            <MenuItem Header="Open in File Explorer" Command="{Binding OpenInExplorerCommand}" />
+            <Separator />
             <MenuItem Header="Expand All"
-                      Command="{StaticResource DoExpandAllNodes}"
-                      IsEnabled="True" />
+                      Command="{Binding PlacementTarget.Tag.ExpandAllNodesCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
             <MenuItem Header="Collapse All"
-                      Command="{StaticResource DoCollapseAllNodes}"
-                      IsEnabled="True" />
-            <Separator Height="3"
-                       Margin="-1,0,0,0" />
-            <MenuItem Name="FullPathItemTree"
-                      Header="Full Paths"
-                      Height="25"
-                      InputGestureText="F9"
-                      IsCheckable="True"
-                      IsChecked="{Binding Source={x:Static properties:Settings.Default}, Path=FullPath, Mode=TwoWay}"
-                      Margin="0,0,0.2,0" />
-            <Separator Height="3"
-                       Margin="-1,0,0,0" />
-
-            <MenuItem Header="View Module in separate application"
-                      Command="{StaticResource OpenNewApp}"
-                      InputGestureText="Alt+Enter"
-                      IsEnabled="True" />
-
-            <MenuItem Header="View Module in Peviewer"
-                      Command="{StaticResource OpenPeviewer}"
-                      InputGestureText="Alt+Enter"
-                      IsEnabled="True" />
-
-            <!--AncestorType=Grid To get the current context feel like magic to me -->
+                      Command="{Binding PlacementTarget.Tag.CollapseAllNodesCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+            <Separator />
+            <MenuItem Header="Full Paths" InputGestureText="F9" IsCheckable="True"
+                      IsChecked="{Binding Source={x:Static properties:Settings.Default}, Path=FullPath, Mode=TwoWay}" />
+            <Separator />
+            <MenuItem Header="View Module in separate application" Command="{Binding OpenNewAppCommand}" InputGestureText="Shift+Enter" />
+            <MenuItem Header="View Module in Peviewer" Command="{Binding OpenPeviewerCommand}" InputGestureText="Alt+Enter" />
           </ContextMenu>
 
           <Style TargetType="local:ModuleTreeViewItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Stretch" />
             <Setter Property="HeaderTemplate">
               <Setter.Value>
                 <DataTemplate>
                   <Grid Margin="0,0,5,0">
                     <Grid.ColumnDefinitions>
-                      <ColumnDefinition Width="24" />
-                      <ColumnDefinition Width="3" />
+                      <ColumnDefinition Width="27" />
                       <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-
-
-                    <!--System icon for the current module-->
-                    <Image Grid.Column="0"
-                           Width="16"
-                           Height="16"
-                           Margin="0,0,0,0"
-                           Source="{Binding Path=(local:ModuleTreeViewItem.ModuleFilePath), RelativeSource={RelativeSource AncestorLevel=1,AncestorType=TreeViewItem,Mode=FindAncestor}, Converter={StaticResource img} }"
-                           ToolTip="{Binding Path=(local:ModuleTreeViewItem.Tooltip), RelativeSource={RelativeSource AncestorLevel=1,AncestorType=TreeViewItem,Mode=FindAncestor}}"></Image>
-
-                    <!--Overlay for additional flags (delay import, apiset, etc.)-->
-                    <Image Grid.Column="0"
-                           Width="16"
-                           Height="16"
-                           Margin="4,0,0,0"
-                           Source="{Binding Path=(local:ModuleTreeViewItem.Flags), RelativeSource={RelativeSource AncestorLevel=1,AncestorType=TreeViewItem,Mode=FindAncestor}, Converter={StaticResource img_overlay} }"></Image>
-
-                    <!--Another red rectangle overlay on modules issues-->
-                    <Rectangle x:Name="ErrorModule"
-                               Grid.Column="0"
-                               Width="14"
-                               Height="14"
-                               Visibility="{Binding Path=(local:ModuleTreeViewItem.HasErrors), RelativeSource={RelativeSource AncestorLevel=1,AncestorType=TreeViewItem,Mode=FindAncestor}, Converter={StaticResource BooleanToVisibility}}">
-                      <Rectangle.Fill>
-                        <SolidColorBrush Color="Red" />
-                      </Rectangle.Fill>
-                      <Rectangle.OpacityMask>
-                        <DrawingBrush AlignmentX="Left"
-                                      AlignmentY="Top">
-                          <DrawingBrush.Drawing>
-                            <DrawingGroup>
-                              <GeometryDrawing Brush="#33000000">
-                                <GeometryDrawing.Geometry>
-                                  <RectangleGeometry Rect="0,0,40,40" />
-                                </GeometryDrawing.Geometry>
-                              </GeometryDrawing>
-                            </DrawingGroup>
-                          </DrawingBrush.Drawing>
-                        </DrawingBrush>
-                      </Rectangle.OpacityMask>
-                    </Rectangle>
-
-                    <!--Another red rectangle overlay on modules issues-->
-                    <Rectangle x:Name="ChildErrorModule"
-                               Grid.Column="0"
-                               Width="14"
-                               Height="14"
-                               Visibility="{Binding Path=(local:ModuleTreeViewItem.HasChildErrors), RelativeSource={RelativeSource AncestorLevel=1,AncestorType=TreeViewItem,Mode=FindAncestor}, Converter={StaticResource BooleanToVisibility}}">
-                      <Rectangle.Fill>
-                        <SolidColorBrush Color="DarkOrange" />
-                      </Rectangle.Fill>
-                      <Rectangle.OpacityMask>
-                        <DrawingBrush AlignmentX="Left"
-                                      AlignmentY="Top">
-                          <DrawingBrush.Drawing>
-                            <DrawingGroup>
-                              <GeometryDrawing Brush="#88888888">
-                                <GeometryDrawing.Geometry>
-                                  <RectangleGeometry Rect="0,0,40,40" />
-                                </GeometryDrawing.Geometry>
-                              </GeometryDrawing>
-                            </DrawingGroup>
-                          </DrawingBrush.Drawing>
-                        </DrawingBrush>
-                      </Rectangle.OpacityMask>
-                    </Rectangle>
-
-                    <TextBlock Grid.Column="2"
-                               Text="{Binding}"></TextBlock>
+                    <Image Width="16" Height="16" Source="{Binding Icon}" />
+                    <Image Width="16" Height="16" Margin="4,0,0,0" Source="{Binding Overlay}" />
+                    <Rectangle Width="14" Height="14" Fill="#33FF0000"
+                               Visibility="{Binding HasErrors, Converter={StaticResource BooleanToVisibility}}" />
+                    <Rectangle Width="14" Height="14" Fill="#88FF8C00"
+                               Visibility="{Binding HasChildErrors, RelativeSource={RelativeSource AncestorType=local:ModuleTreeViewItem}, Converter={StaticResource BooleanToVisibility}}" />
+                    <TextBlock Grid.Column="1" Text="{Binding ModuleName}" />
                   </Grid>
                 </DataTemplate>
               </Setter.Value>
             </Setter>
-
-            <Setter Property="FontFamily"
-                    Value="{Binding Source={x:Static properties:Settings.Default}, Path=Font, Mode=OneWay}" />
-            <Setter Property="ContextMenu"
-                    Value="{StaticResource TreeItemContextMenu}" />
-
+            <Setter Property="Tag" Value="{Binding DataContext, RelativeSource={RelativeSource AncestorType=TreeView}}" />
+            <Setter Property="ToolTip" Value="{Binding Status}" />
+            <Setter Property="FontFamily" Value="{Binding Source={x:Static properties:Settings.Default}, Path=Font}" />
+            <Setter Property="ContextMenu" Value="{StaticResource TreeItemContextMenu}" />
           </Style>
-
         </TreeView.Resources>
-
-        <TreeView.CommandBindings>
-          <CommandBinding Command="{StaticResource DoExpandAllNodes}"
-                          Executed="ExpandAllNodes_Executed" />
-          <CommandBinding Command="{StaticResource DoCollapseAllNodes}"
-                          Executed="CollapseAllNodes_Executed" />
-          <CommandBinding Command="{StaticResource DoFindModuleInList}"
-                          Executed="DoFindModuleInList_Executed" />
-          <CommandBinding Command="{StaticResource CopyFilePath}"
-                          Executed="CopyFilePath_Executed" />
-          <CommandBinding Command="{StaticResource CopyFile}"
-                          Executed="CopyFile_Executed" />
-          <CommandBinding Command="{StaticResource OpenInExplorer}"
-                          Executed="OpenInExplorer_Executed" />
-          <CommandBinding Command="{StaticResource OpenNewApp}"
-                          Executed="OpenNewApp_Executed" />
-          <CommandBinding Command="{StaticResource OpenPeviewer}"
-                          Executed="OpenPeviewer_Executed" />
-        </TreeView.CommandBindings>
       </TreeView>
 
       <GridSplitter Grid.Column="1"
@@ -254,7 +111,6 @@
         <local:DependencyImportList x:Name="ImportList"
                                     Grid.Row="0" />
 
-
         <GridSplitter x:Name="ImportExportSplitter"
                       HorizontalAlignment="Stretch"
                       HorizontalContentAlignment="Stretch"
@@ -269,20 +125,15 @@
 
     </Grid>
 
-
     <GridSplitter x:Name="LogSplitter"
                   HorizontalAlignment="Stretch"
                   HorizontalContentAlignment="Stretch"
                   VerticalContentAlignment="Stretch"
                   Grid.Row="1" />
 
-
-
     <local:DependencyModuleList x:Name="ModulesList"
                                 Grid.Row="2"
-                                SelectedModuleChanged="OnModuleViewSelectedItemChanged" />
-
-
+                                PreviewMouseLeftButtonUp="OnModuleViewSelectedItemChanged" />
 
   </Grid>
 </TabItem>

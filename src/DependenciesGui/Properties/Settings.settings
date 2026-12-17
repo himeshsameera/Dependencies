@@ -11,9 +11,6 @@
     <Setting Name="FullPath" Type="System.Boolean" Scope="User">
       <Value Profile="(Default)">True</Value>
     </Setting>
-    <Setting Name="RecentFilesIndex" Type="System.Byte" Scope="User">
-      <Value Profile="(Default)">0</Value>
-    </Setting>
     <Setting Name="PeViewerPath" Type="System.String" Scope="User">
       <Value Profile="(Default)">peview.exe</Value>
     </Setting>

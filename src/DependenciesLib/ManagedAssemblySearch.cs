@@ -186,7 +186,7 @@ public sealed class ManagedAssemblySearch
 
         try
         {
-            using var stream = NativeFile.OpenRead(candidate.Filepath);
+            using var stream = File.OpenRead(candidate.Filepath);
             using var module = ModuleDefinition.ReadModule(stream);
             return module.Kind == ModuleKind.NetModule && IsAnyCpu(module);
         }
@@ -198,7 +198,7 @@ public sealed class ManagedAssemblySearch
 
     internal static string GetAppProcessor(string rootPath, string config, string frameworkProcessor = null)
     {
-        using var stream = NativeFile.OpenRead(rootPath);
+        using var stream = File.OpenRead(rootPath);
         using var module = ModuleDefinition.ReadModule(stream);
         return module.Architecture switch
         {
@@ -217,10 +217,10 @@ public sealed class ManagedAssemblySearch
         string path = config == null
             ? Path.ChangeExtension(rootPath, ".exe")
             : config[..^RuntimeConfigSuffix.Length] + ".exe";
-        if (Path.GetExtension(rootPath).Equals(".dll", StringComparison.OrdinalIgnoreCase) && NativeFile.Exists(path))
+        if (Path.GetExtension(rootPath).Equals(".dll", StringComparison.OrdinalIgnoreCase) && File.Exists(path))
         {
             using var host = new PE(path);
-            if (host.Load(verifyChecksum: BinaryCache.Instance?.VerifyChecksums ?? true) && !host.IsClrDll())
+            if (host.Load(verifyChecksum: false) && !host.IsClrDll())
             {
                 string processor = host.GetProcessor();
                 if (processor != "unknown")
@@ -246,9 +246,9 @@ public sealed class ManagedAssemblySearch
         if (key?.GetValue("InstallLocation") is string registered)
             return registered;
 
-        string programFiles = arch == "x86" && Environment.Is64BitOperatingSystem
+        string programFiles = arch == "x86"
             ? Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)
-            : Environment.GetEnvironmentVariable("ProgramW6432") ?? Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            : Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
         return arch == "x64" && RuntimeInformation.OSArchitecture == Architecture.Arm64
             ? Path.Combine(programFiles, "dotnet", "x64")
             : Path.Combine(programFiles, "dotnet");

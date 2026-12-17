@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsTestProject>true</IsTestProject>
+    <UseWPF>true</UseWPF>
     <RootNamespace>Dependencies.Test</RootNamespace>
   </PropertyGroup>
 
@@ -16,6 +17,7 @@
     <ProjectReference Include="..\ClrPhlib\ClrPhlib.vcxproj" />
     <ProjectReference Include="..\DependenciesLib\DependenciesLib.csproj" />
     <ProjectReference Include="..\Dependencies\Dependencies.csproj" />
+    <ProjectReference Include="..\DependenciesGui\DependenciesGui.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -1,6 +1,8 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using Dependencies.ClrPh;
 using Mono.Cecil;
 using NUnit.Framework;
 
@@ -23,7 +25,7 @@ public class BinaryCacheTests
     [TearDown]
     public void TearDown()
     {
-        cache.Unload();
+        cache.Dispose();
         Directory.Delete(cacheDirectory, recursive: true);
     }
 
@@ -38,12 +40,13 @@ public class BinaryCacheTests
         string originalPath = Path.Combine(cacheDirectory, fileName);
         File.Copy(TestEnvironment.TestDataPath(fileName), originalPath);
 
-        var binary = cache.GetBinary(originalPath);
+        using var binary = cache.GetBinary(originalPath);
 
-        Assert.That(binary, Is.Not.Null);
-        Assert.That(binary.LoadSuccessful, Is.True);
-        Assert.That(binary.Filepath, Is.EqualTo(originalPath));
-        Assert.That(cache.GetBinary(originalPath), Is.SameAs(binary));
+        Assert.That(binary.Module, Is.Not.Null);
+        Assert.That(binary.Module.LoadSuccessful, Is.True);
+        Assert.That(binary.Module.Filepath, Is.EqualTo(originalPath));
+        using var again = cache.GetBinary(originalPath);
+        Assert.That(again.Module, Is.SameAs(binary.Module));
 
         // A mapped original would prevent exclusive access
         using var _ = File.Open(originalPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
@@ -52,7 +55,9 @@ public class BinaryCacheTests
     [Test]
     public void MissingBinaryReturnsNull()
     {
-        Assert.That(cache.GetBinary(Path.Combine(cacheDirectory, "missing.dll")), Is.Null);
+        using var missing = cache.GetBinary(Path.Combine(cacheDirectory, "missing.dll"));
+        Assert.That(missing.Module, Is.Null);
+        Assert.That(missing.Strategy, Is.EqualTo(ModuleSearchStrategy.NOT_FOUND));
     }
 
     [Test]
@@ -62,14 +67,15 @@ public class BinaryCacheTests
         string copy = Path.Combine(cacheDirectory, "copy.dll");
         File.Copy(original, copy);
 
-        var first = cache.GetBinary(original);
-        var second = cache.GetBinary(copy);
+        using var first = cache.GetBinary(original);
+        using var second = cache.GetBinary(copy);
 
-        Assert.That(second, Is.Not.SameAs(first));
-        Assert.That(first.Filepath, Is.EqualTo(original));
-        Assert.That(second.Filepath, Is.EqualTo(copy));
-        Assert.That(cache.GetBinary(Path.Combine(cacheDirectory, ".", "COPY.dll")), Is.SameAs(second));
-        Assert.That(second.Filepath, Is.EqualTo(copy));
+        Assert.That(second.Module, Is.Not.SameAs(first.Module));
+        Assert.That(first.Module.Filepath, Is.EqualTo(original));
+        Assert.That(second.Module.Filepath, Is.EqualTo(copy));
+        using var alias = cache.GetBinary(Path.Combine(cacheDirectory, ".", "COPY.dll"));
+        Assert.That(alias.Module, Is.SameAs(second.Module));
+        Assert.That(second.Module.Filepath, Is.EqualTo(copy));
     }
 
     [Test]
@@ -80,11 +86,11 @@ public class BinaryCacheTests
         File.Copy(first, second);
         File.AppendAllText(second, "additional data after the PE image");
 
-        var original = cache.GetBinary(first);
-        var extended = cache.GetBinary(second);
+        using var original = cache.GetBinary(first);
+        using var extended = cache.GetBinary(second);
 
-        Assert.That(original.Properties.FileSize, Is.EqualTo(new FileInfo(first).Length));
-        Assert.That(extended.Properties.FileSize, Is.EqualTo(new FileInfo(second).Length));
+        Assert.That(original.Module.Properties.FileSize, Is.EqualTo(new FileInfo(first).Length));
+        Assert.That(extended.Module.Properties.FileSize, Is.EqualTo(new FileInfo(second).Length));
     }
 
     [Test]
@@ -94,7 +100,7 @@ public class BinaryCacheTests
         File.Copy(TestEnvironment.TestDataPath("DevicePairingFolder.dll"), path);
         File.AppendAllText(path, "a");
         var lastWrite = File.GetLastWriteTimeUtc(path);
-        var original = cache.GetBinary(path);
+        using var original = cache.GetBinary(path);
 
         using (var stream = File.OpenWrite(path))
         {
@@ -103,30 +109,106 @@ public class BinaryCacheTests
         }
         File.SetLastWriteTimeUtc(path, lastWrite);
 
-        var updated = cache.GetBinary(path);
-        Assert.That(updated, Is.Not.Null.And.Not.SameAs(original));
-        Assert.That(cache.GetBinary(path), Is.SameAs(updated));
+        using var updated = cache.GetBinary(path);
+        Assert.That(updated.Module, Is.Not.Null.And.Not.SameAs(original.Module));
+        using var again = cache.GetBinary(path);
+        Assert.That(again.Module, Is.SameAs(updated.Module));
     }
 
     [Test]
     public void NamedExportsCanBeImportedByOrdinal()
     {
         string file = TestEnvironment.TestDataPath("DevicePairingFolder.dll");
-        Assert.That(BinaryCache.LookupImport(file, "", 1, true), Is.True);
-        Assert.That(BinaryCache.LookupImport(file, "", 3, true), Is.False);
-        Assert.That(BinaryCache.LookupImport(file, "DllCanUnloadNow", 0, false), Is.True);
-        Assert.That(BinaryCache.LookupImport(file, "dllcanunloadnow", 0, false), Is.False);
+        using var lease = cache.GetBinary(file);
+        var exports = lease.Module.GetExports();
+        Assert.That(exports.Exists(e => BinaryCache.MatchesImport(e, "", 1, true)), Is.True);
+        Assert.That(exports.Exists(e => BinaryCache.MatchesImport(e, "", 3, true)), Is.False);
+        Assert.That(exports.Exists(e => BinaryCache.MatchesImport(e, "DllCanUnloadNow", 0, false)), Is.True);
+        Assert.That(exports.Exists(e => BinaryCache.MatchesImport(e, "dllcanunloadnow", 0, false)), Is.False);
     }
 
     [Test]
     public void ResolvesBareNameWithoutAnExplicitRoot()
     {
-        var (strategy, module) = BinaryCache.ResolveModule("kernel32.dll");
-        using (module)
+        using var result = cache.ResolveModule("kernel32.dll");
+        Assert.That(result.Strategy, Is.EqualTo(ModuleSearchStrategy.WellKnownDlls));
+        Assert.That(result.Module.LoadSuccessful, Is.True);
+        Assert.That(result.Module.Filepath, Is.EqualTo(Path.Combine(Environment.SystemDirectory, "kernel32.dll")).IgnoreCase);
+        Assert.That(result.Module.IsWow64Dll(), Is.False);
+    }
+
+    [Test]
+    public void LockedBinaryReturnsNull()
+    {
+        string path = Path.Combine(cacheDirectory, "locked.dll");
+        File.Copy(TestEnvironment.TestDataPath("DevicePairingFolder.dll"), path);
+        using var locked = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None);
+        using var result = cache.GetBinary(path);
+        Assert.That(result.Module, Is.Null);
+    }
+
+    [Test]
+    public void UncachedMappingIsReleasedEvenOnException()
+    {
+        string path = Path.Combine(cacheDirectory, "uncached.dll");
+        File.Copy(TestEnvironment.TestDataPath("DevicePairingFolder.dll"), path);
+        using var uncached = BinaryCache.Create(false);
+        PE image = null;
+        Assert.Throws<InvalidOperationException>(() =>
         {
-            Assert.That(strategy, Is.EqualTo(ModuleSearchStrategy.WellKnownDlls));
-            Assert.That(module.LoadSuccessful, Is.True);
-            Assert.That(module.IsWow64Dll(), Is.EqualTo(!Environment.Is64BitProcess));
+            using var lease = uncached.GetBinary(path);
+            image = lease.Module;
+            Assert.That(image.LoadSuccessful, Is.True);
+            throw new InvalidOperationException();
+        });
+        Assert.That(image.LoadSuccessful, Is.False);
+        using var writable = File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+    }
+
+    [Test]
+    public void CachedMappingSurvivesOtherLeasesAndCacheShutdownUntilLastReaderFinishes()
+    {
+        string path = TestEnvironment.TestDataPath("DevicePairingFolder.dll");
+        using var first = cache.GetBinary(path);
+        var image = first.Module;
+        first.Dispose();
+        first.Dispose();
+
+        using var second = cache.GetBinary(path);
+        Assert.That(second.Module, Is.SameAs(image));
+        cache.Dispose();
+        Assert.That(image.GetImports(), Is.Not.Empty);
+        second.Dispose();
+        Assert.That(image.LoadSuccessful, Is.False);
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void ResolvesNativeX86ImportsAfterRootLeaseEnds(bool useCache)
+    {
+        string system = Environment.GetFolderPath(Environment.SpecialFolder.SystemX86);
+        string path = Path.Combine(system, "cmd.exe");
+        using var uncached = BinaryCache.Create(false);
+        BinaryCache reader = useCache ? cache : uncached;
+        ModuleResolver resolver;
+        using (var root = reader.GetBinary(path))
+        {
+            Assert.That(root.Module.IsWow64Dll(), Is.True);
+            Assert.That(root.Module.GetImports(), Is.Not.Empty);
+            resolver = new ModuleResolver(reader, root.Module);
+        }
+
+        using var resolved = resolver.ResolveImport("kernel32.dll", isRequired: true);
+        Assert.That(resolved.Module.Filepath, Is.EqualTo(Path.Combine(system, "kernel32.dll")).IgnoreCase);
+        Assert.That(resolved.Module.GetProcessor(), Is.EqualTo("x86"));
+        Assert.That(resolved.Module.GetExports(), Is.Not.Empty);
+        if (useCache)
+        {
+            using var sha256 = SHA256.Create();
+            using var stream = File.OpenRead(path);
+            string hash = BitConverter.ToString(sha256.ComputeHash(stream)).Replace("-", "");
+            var cached = Path.Combine(cacheDirectory, "BinaryCache", Phlib.GetClrPhArch().ToString(), "sha256-" + hash);
+            Assert.That(File.Exists(cached), Is.True);
         }
     }
 
@@ -134,14 +216,14 @@ public class BinaryCacheTests
     [TestCase(@"TestData\DevicePairingFolder.dll", "Framework64")]
     public void ResolvesMscorlibForTheTargetArchitecture(string rootFile, string framework)
     {
-        var root = cache.GetBinary(Path.Combine(TestContext.CurrentContext.TestDirectory, rootFile));
+        using var root = cache.GetBinary(Path.Combine(TestContext.CurrentContext.TestDirectory, rootFile));
         string runtime = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
             "Microsoft.NET", framework, RuntimeEnvironment.GetSystemVersion());
 
-        string mscorlib = FindPe.GetClrAssemblyPath(root, typeof(object).Assembly.Location);
+        string mscorlib = FindPe.GetClrAssemblyPath(FindPe.GetTargetProcessor(root.Module), typeof(object).Assembly.Location);
         Assert.That(mscorlib, Is.EqualTo(Path.Combine(runtime, "mscorlib.dll")).IgnoreCase);
         string local = Path.Combine(cacheDirectory, "mscorlib.dll");
-        Assert.That(FindPe.GetClrAssemblyPath(root, local), Is.EqualTo(local));
+        Assert.That(FindPe.GetClrAssemblyPath(FindPe.GetTargetProcessor(root.Module), local), Is.EqualTo(local));
     }
 
     [Test]
@@ -153,15 +235,14 @@ public class BinaryCacheTests
         File.WriteAllText(Path.ChangeExtension(path, ".runtimeconfig.json"), "{}");
         string host = Path.ChangeExtension(path, ".exe");
         File.Copy(TestEnvironment.TestDataPath("changepk.exe"), host);
-        var first = cache.GetBinary(path);
-        Assert.That(FindPe.GetTargetProcessor(first), Is.EqualTo("amd64"));
+        using var first = cache.GetBinary(path);
+        Assert.That(new ModuleResolver(cache, first.Module).Processor, Is.EqualTo("amd64"));
 
         string x86Host = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.SystemX86), "cmd.exe");
         File.Copy(x86Host, host, overwrite: true);
-        var refreshed = cache.GetBinary(path);
-        Assert.That(refreshed, Is.SameAs(first));
-        FindPe.InvalidateTargetProcessor(refreshed);
-        Assert.That(FindPe.GetTargetProcessor(refreshed), Is.EqualTo("x86"));
+        using var refreshed = cache.GetBinary(path);
+        Assert.That(refreshed.Module, Is.SameAs(first.Module));
+        Assert.That(new ModuleResolver(cache, refreshed.Module).Processor, Is.EqualTo("x86"));
     }
 
     [Test]
@@ -172,9 +253,9 @@ public class BinaryCacheTests
         module.Architecture = TargetArchitecture.ARM64;
         module.Write(host);
 
-        var root = cache.GetBinary(host);
+        using var root = cache.GetBinary(host);
         string expected = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
             "Microsoft.NET", "FrameworkArm64", RuntimeEnvironment.GetSystemVersion(), "mscorlib.dll");
-        Assert.That(FindPe.GetClrAssemblyPath(root, typeof(object).Assembly.Location), Is.EqualTo(expected).IgnoreCase);
+        Assert.That(FindPe.GetClrAssemblyPath(FindPe.GetTargetProcessor(root.Module), typeof(object).Assembly.Location), Is.EqualTo(expected).IgnoreCase);
     }
 }

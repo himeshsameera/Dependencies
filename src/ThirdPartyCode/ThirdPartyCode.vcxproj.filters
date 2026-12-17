@@ -230,9 +230,6 @@
     <ClCompile Include="$(ThirdPartySourcesDir)\processhacker\phlib\treenew.c">
       <Filter>Src</Filter>
     </ClCompile>
-    <ClCompile Include="$(ThirdPartySourcesDir)\demumble\third_party\wine\undname.c">
-      <Filter>Src</Filter>
-    </ClCompile>
     <ClCompile Include="$(ThirdPartySourcesDir)\processhacker\phlib\util.c">
       <Filter>Src</Filter>
     </ClCompile>

@@ -20,12 +20,11 @@
     <LangVersion>latest</LangVersion>
     <TargetFramework>net481</TargetFramework>
     <TargetFrameworkVersion>v4.8.1</TargetFrameworkVersion>
-    <Platforms>x64;x86;ARM64</Platforms>
+    <Platforms>x64;ARM64</Platforms>
     <WarningLevel>9999</WarningLevel>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <CodeAnalysisRuleSet>MinimumRecommendedRules.ruleset</CodeAnalysisRuleSet>
     <PlatformTarget>$(Platform)</PlatformTarget>
-    <Prefer32Bit>false</Prefer32Bit>
 
     <!-- C++ projects -->
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
@@ -33,6 +32,13 @@
     <CharacterSet>Unicode</CharacterSet>
     <SpectreMitigation>false</SpectreMitigation>
   </PropertyGroup>
+
+  <Target Name="ValidateBuildPlatform" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(Platform)' != 'x64' and '$(Platform)' != 'ARM64'"
+           Text="Unsupported platform '$(Platform)'. Choose x64 or ARM64." />
+    <Error Condition="'$(PlatformTarget)' != '$(Platform)'"
+           Text="PlatformTarget '$(PlatformTarget)' must match the build platform '$(Platform)'." />
+  </Target>
 
   <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
     <!-- C# projects-->
