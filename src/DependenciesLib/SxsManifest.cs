@@ -7,7 +7,6 @@ using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
 
-using Dependencies.ClrPh;
 using LibSxS.Delta;
 using IOPath = System.IO.Path;
 
@@ -188,7 +187,7 @@ public static class SxsManifest
         return document;
     }
 
-    public static SxsEntries GetSxsEntries(PE image, string processor = null)
+    public static SxsEntries GetSxsEntries(PeSnapshot image, string processor = null)
     {
         string folder = Path.GetDirectoryName(image.Filepath);
         string executable = Path.GetFileName(image.Filepath);
@@ -198,7 +197,7 @@ public static class SxsManifest
             if (File.Exists(external))
                 return ReadDependencies(external, folder, executable, processor ?? FindPe.GetTargetProcessor(image));
 
-            string manifest = image.GetManifest();
+            string manifest = image.Manifest;
             if (manifest.Length == 0)
                 return [];
 

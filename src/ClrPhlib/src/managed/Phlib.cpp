@@ -204,9 +204,9 @@ ApiSetSchema^ Phlib::GetApiSetSchema()
     return ApiSetSchemaImpl::ParseApiSetSchema(GetApiSetNamespace());
 }
 
-ApiSetSchema^ PE::GetApiSetSchema()
+ApiSetSchema^ PeReader::GetApiSetSchema()
 {
-    if (!LoadSuccessful)
+    if (!m_Impl || !m_Impl->loaded)
         return gcnew EmptyApiSetSchema();
 
     const auto& mappedImage = m_Impl->image;

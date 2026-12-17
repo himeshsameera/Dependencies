@@ -61,7 +61,6 @@ public partial class DependencyWindow : TabItem
     private DisplayModuleInfo rootModule;
     private Dictionary<string, ModuleData> rootImports;
     private bool warnedAboutAppV;
-    private readonly BinaryCache cache;
 
     [ObservableProperty]
     private string statusBarMessage;
@@ -70,10 +69,9 @@ public partial class DependencyWindow : TabItem
     public string WorkingDirectory { get; set; }
     public List<string> CustomSearchFolders { get; set; } = [];
 
-    public DependencyWindow(string filename, BinaryCache cache)
+    public DependencyWindow(string filename)
     {
         InitializeComponent();
-        this.cache = cache;
         ResizeElemGrid.DataContext = this;
         this.filename = Path.GetFullPath(filename);
         Header = new CustomHeaderViewModel(Path.GetFileName(filename));
@@ -83,8 +81,17 @@ public partial class DependencyWindow : TabItem
 
     public void InitializeView()
     {
-        using var root = cache.GetBinary(filename);
-        if (root.Module is not { } pe)
+        // Invalidate pending workers even if the file disappeared during a rebuild.
+        analysis = null;
+        rootModule = null;
+        rootImports = null;
+        modules.Clear();
+        Modules.Clear();
+        DllTreeView.Items.Clear();
+        UpdateLists(null);
+
+        var cache = new BinaryCache();
+        if (cache.GetBinary(filename) is not { } pe)
         {
             StatusBarMessage = File.Exists(filename)
                 ? $"{filename} is not a valid PE-COFF file." : $"{filename} is not present on disk.";
@@ -94,14 +101,8 @@ public partial class DependencyWindow : TabItem
 
         analysis = new DependencyAnalysis(cache, pe, CustomSearchFolders, WorkingDirectory);
         warnedAboutAppV = false;
-        modules.Clear();
-        Modules.Clear();
-        DllTreeView.Items.Clear();
-        UpdateLists(null);
-
         var flags = analysis.HasManifestError ? ModuleFlag.SXSManifestError : ModuleFlag.NoFlag;
         rootModule = AddModule(new ModuleData(Path.GetFileName(filename), pe, ModuleSearchStrategy.ROOT, flags));
-        rootImports = null;
         _ = PopulateTreeAsync();
     }
 
@@ -133,7 +134,7 @@ public partial class DependencyWindow : TabItem
     private async Task PopulateTreeAsync(ModuleTreeViewItem parent = null, int depth = 0)
     {
         var current = analysis;
-        var image = (parent?.Module ?? rootModule).Data;
+        var image = (parent?.Module ?? rootModule).Data.Image;
         StatusBarMessage = $"Analyzing {image.Filepath}";
         Dictionary<string, ModuleData> imports = new(StringComparer.OrdinalIgnoreCase);
         string error = null;
@@ -215,13 +216,6 @@ public partial class DependencyWindow : TabItem
     {
         if (e.NewValue is not ModuleTreeViewItem node)
         {
-            UpdateLists(null);
-            return;
-        }
-
-        if (node.Module.Filepath is { } path && !File.Exists(path))
-        {
-            MessageBox.Show($"Could not find {path} on disk. Refresh the window with F5.");
             UpdateLists(null);
             return;
         }

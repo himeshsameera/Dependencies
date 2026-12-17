@@ -61,7 +61,7 @@ public partial class MainWindow : Window
     [RelayCommand]
     public void OpenNewDependencyWindow(string filename)
     {
-        var tab = new DependencyWindow(filename, App.Cache);
+        var tab = new DependencyWindow(filename);
         TabControl.AddToSource(tab);
         SelectedTab = tab;
         App.AddToRecentDocuments(filename);

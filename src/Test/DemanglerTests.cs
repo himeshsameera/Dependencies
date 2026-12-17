@@ -1,4 +1,3 @@
-using System;
 using Dependencies.ClrPh;
 using NUnit.Framework;
 
@@ -8,43 +7,29 @@ namespace Dependencies.Test;
 [Parallelizable(ParallelScope.All)]
 public class DemanglerTests
 {
-    private static PhSymbolProvider demangler;
-
-    [OneTimeSetUp]
-    public static void CreateSymbolProvider()
+    [TestCase("??1type_info@@UEAA@XZ", "public: virtual __cdecl type_info::~type_info(void)")]
+    [TestCase("?setbuf@strstreambuf@@UEAAPEAVstreambuf@@PEADH@Z", "public: virtual class streambuf * __cdecl strstreambuf::setbuf(char *, int)")]
+    [TestCase("?CreateXBaby@XProvider@DirectUI@@UEAAJPEAVIXElementCP@2@PEAUHWND__@@PEAVElement@2@PEAKPEAPEAUIXBaby@2@@Z", "public: virtual long __cdecl DirectUI::XProvider::CreateXBaby(class DirectUI::IXElementCP *, struct HWND__*, class DirectUI::Element *, unsigned long *, struct DirectUI::IXBaby **)")]
+    [TestCase("??0exception@@QEAA@AEBQEBDH@Z", "public: __cdecl exception::exception(char const *const &, int)")]
+    [TestCase("?what@exception@@UEBAPEBDXZ", "public: virtual char const * __cdecl exception::what(void) const")]
+    [TestCase("?_Execute_once@std@@YAHAEAUonce_flag@1@P6AHPEAX1PEAPEAX@Z1@Z", "int __cdecl std::_Execute_once(struct std::once_flag &, int (__cdecl *)(void *, void *, void **), void *)")]
+    [TestCase("?swap@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@IEAAXAEAV12@@Z", "protected: void __cdecl std::basic_streambuf<wchar_t, struct std::char_traits<wchar_t>>::swap(class std::basic_streambuf<wchar_t, struct std::char_traits<wchar_t>> &)")]
+    [TestCase("_Z3foov", "foo()")]
+    [TestCase("_RNvC3foo3bar", "foo::bar")]
+    [TestCase("_Dmain", "D main")]
+    public void DemanglesKnownSymbols(string decoratedName, string expectedName)
     {
-        // Creating a provider initializes global DbgHelp state. The native library
-        // synchronizes subsequent demangling calls, so the tests can share it.
-        demangler = new PhSymbolProvider();
+        Assert.That(SymbolDemangler.UndecorateName(decoratedName), Is.EqualTo(expectedName));
     }
 
-    [OneTimeTearDown]
-    public static void DisposeSymbolProvider()
+    [TestCase(null)]
+    [TestCase("")]
+    [TestCase("DllCanUnloadNow")]
+    [TestCase("i")]
+    [TestCase("?")]
+    [TestCase("_Z3")]
+    public void UnrecognizedNamesHaveNoDisplayOverride(string name)
     {
-        demangler.Dispose();
-    }
-
-    [TestCase("??1type_info@@UEAA@XZ", "public: virtual __cdecl type_info::~type_info(void) __ptr64")]
-    [TestCase("?setbuf@strstreambuf@@UEAAPEAVstreambuf@@PEADH@Z", "public: virtual class streambuf * __ptr64 __cdecl strstreambuf::setbuf(char * __ptr64,int) __ptr64")]
-    [TestCase("?CreateXBaby@XProvider@DirectUI@@UEAAJPEAVIXElementCP@2@PEAUHWND__@@PEAVElement@2@PEAKPEAPEAUIXBaby@2@@Z", "public: virtual long __cdecl DirectUI::XProvider::CreateXBaby(class DirectUI::IXElementCP * __ptr64,struct HWND__ * __ptr64,class DirectUI::Element * __ptr64,unsigned long * __ptr64,struct DirectUI::IXBaby * __ptr64 * __ptr64) __ptr64")]
-    [TestCase("??0exception@@QEAA@AEBQEBDH@Z", "public: __cdecl exception::exception(char const * __ptr64 const & __ptr64,int) __ptr64")]
-    [TestCase("?what@exception@@UEBAPEBDXZ", "public: virtual char const * __ptr64 __cdecl exception::what(void)const __ptr64")]
-    [TestCase("?_Execute_once@std@@YAHAEAUonce_flag@1@P6AHPEAX1PEAPEAX@Z1@Z", "int __cdecl std::_Execute_once(struct std::once_flag & __ptr64,int (__cdecl*)(void * __ptr64,void * __ptr64,void * __ptr64 * __ptr64),void * __ptr64)")]
-    [TestCase("?swap@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@IEAAXAEAV12@@Z", "protected: void __cdecl std::basic_streambuf<wchar_t,struct std::char_traits<wchar_t> >::swap(class std::basic_streambuf<wchar_t,struct std::char_traits<wchar_t> > & __ptr64) __ptr64")]
-    public void DemanglesKnownMicrosoftSymbols(string decoratedName, string expectedName)
-    {
-        var (method, name) = demangler.UndecorateName(decoratedName);
-        Assert.That(method, Is.EqualTo(CLRPH_DEMANGLER.Microsoft));
-        Assert.That(name, Is.EqualTo(expectedName));
-    }
-
-    [TestCase("_Z3foov", CLRPH_DEMANGLER.Demumble, "foo()")]
-    [TestCase("DllCanUnloadNow", CLRPH_DEMANGLER.None, "")]
-    [TestCase("", CLRPH_DEMANGLER.None, "")]
-    public void SelectsDemanglerForGui(string decorated, CLRPH_DEMANGLER method, string expected)
-    {
-        var (selected, name) = demangler.UndecorateName(decorated);
-        Assert.That(selected, Is.EqualTo(method));
-        Assert.That(name, Is.EqualTo(expected));
+        Assert.That(SymbolDemangler.UndecorateName(name), Is.Empty);
     }
 }

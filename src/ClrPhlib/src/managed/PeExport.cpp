@@ -10,11 +10,11 @@ PeExport^ PeExport::FromMapimg(PH_MAPPED_IMAGE_EXPORTS* exports, ULONG index)
         !NT_SUCCESS(PhGetMappedImageExportFunction(exports, nullptr, entry.Ordinal, &function)))
         return nullptr;
 
-    auto result = gcnew PeExport();
-    result->Ordinal = entry.Ordinal;
-    result->ExportByOrdinal = entry.Name == nullptr;
-    result->Name = gcnew String(entry.Name);
-    result->ForwardedName = gcnew String(function.ForwardedName);
-    result->VirtualAddress = reinterpret_cast<Int64>(function.Function);
-    return result;
+    return gcnew PeExport(entry, function);
+}
+
+PeExport::PeExport(const PH_MAPPED_IMAGE_EXPORT_ENTRY& entry, const PH_MAPPED_IMAGE_EXPORT_FUNCTION& function)
+    : Ordinal(entry.Ordinal), Name(gcnew String(entry.Name)), ExportByOrdinal(entry.Name == nullptr),
+      VirtualAddress(reinterpret_cast<Int64>(function.Function)), ForwardedName(gcnew String(function.ForwardedName))
+{
 }

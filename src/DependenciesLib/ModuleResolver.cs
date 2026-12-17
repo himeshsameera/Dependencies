@@ -6,6 +6,17 @@ using Dependencies.ClrPh;
 
 namespace Dependencies;
 
+// Preserve each lookup's strategy and path spelling even when two imports share a snapshot.
+public sealed class ModuleResolution(PeSnapshot module, ModuleSearchStrategy strategy, string filepath)
+{
+    internal static ModuleResolution Missing { get; } = new(null, ModuleSearchStrategy.NOT_FOUND, null);
+    internal static ModuleResolution WithoutHost { get; } = new(null, ModuleSearchStrategy.ApiSetWithoutHost, null);
+
+    public PeSnapshot Module { get; } = module;
+    public ModuleSearchStrategy Strategy { get; } = strategy;
+    public string Filepath { get; } = filepath;
+}
+
 /// <summary>Search state shared by all imports of one application, independent of its PE mapping.</summary>
 public sealed class ModuleResolver
 {
@@ -24,7 +35,7 @@ public sealed class ModuleResolver
     public string SystemDirectory { get; }
     public SxsEntries Manifest { get; }
 
-    public ModuleResolver(BinaryCache cache, PE root, IEnumerable<string> customFolders = null, string workingDirectory = null)
+    public ModuleResolver(BinaryCache cache, PeSnapshot root, IEnumerable<string> customFolders = null, string workingDirectory = null)
     {
         this.cache = cache;
         rootPath = root.Filepath;
@@ -48,7 +59,7 @@ public sealed class ModuleResolver
         return ApiSets.Lookup(Path.GetFileNameWithoutExtension(moduleName))?.GetHost(Path.GetFileName(importerPath));
     }
 
-    public PeLease ResolveImport(string name, bool isRequired = false, string importerPath = null, bool isManaged = false)
+    public ModuleResolution ResolveImport(string name, bool isRequired = false, string importerPath = null, bool isManaged = false)
     {
         if (!isManaged && Path.GetExtension(name) == string.Empty)
             name += ".dll";
@@ -56,7 +67,7 @@ public sealed class ModuleResolver
         // The immediate importer selects the host. The application still controls the DLL search.
         string host = LookupApiSetLibrary(name, importerPath ?? rootPath);
         if (host == "")
-            return isRequired ? PeLease.Missing : PeLease.WithoutHost;
+            return isRequired ? ModuleResolution.Missing : ModuleResolution.WithoutHost;
 
         string declaringAssembly = isManaged ? importerPath : null;
         var result = FindModule(host ?? name, declaringAssembly, host != null);
@@ -72,28 +83,31 @@ public sealed class ModuleResolver
         return result;
     }
 
-    public PeLease ResolvePath(string path) =>
-        cache.GetBinary(Path.GetFullPath(Path.Combine(workingDirectory, path)));
+    public PeSnapshot ResolvePath(string path) =>
+        cache.GetBinary(Path.Combine(workingDirectory, path));
 
-    private PeLease FindModule(string name, string declaringAssembly, bool isApiSet)
+    private ModuleResolution FindModule(string name, string declaringAssembly, bool isApiSet)
     {
-        PeLease Load(string path, ModuleSearchStrategy strategy) =>
-            cache.GetBinary(path, isApiSet ? ModuleSearchStrategy.ApiSetSchema : strategy);
+        ModuleResolution Load(string path, ModuleSearchStrategy strategy) =>
+            cache.GetBinary(path) is { } module
+                ? new ModuleResolution(module, isApiSet ? ModuleSearchStrategy.ApiSetSchema : strategy, path)
+                : ModuleResolution.Missing;
 
-        PeLease Probe(string directory, ModuleSearchStrategy strategy, bool allowNetmodules = false)
+        ModuleResolution Probe(string directory, ModuleSearchStrategy strategy, bool allowNetmodules = false)
         {
             if (directory == null || directory.IndexOfAny(InvalidChars) >= 0)
                 return null;
 
-            using var candidate = Load(Path.Combine(directory, name), strategy);
-            if (candidate.Module is not { } pe || !(pe.CheckProcessor(Processor) ||
-                (allowNetmodules && ManagedAssemblySearch.IsAnyCpuNetmodule(pe))))
+            var candidate = Load(Path.Combine(directory, name), strategy);
+            if (candidate.Module is not { } pe)
                 return null;
 
-            return candidate.Borrow(candidate.Strategy);
+            bool compatible = pe.Processor == Processor || (pe.Processor == "arm64" && Processor == "amd64")
+                || (allowNetmodules && pe.IsAnyCpuNetmodule);
+            return compatible ? candidate : null;
         }
 
-        PeLease ProbeFolders(IEnumerable<string> folders, ModuleSearchStrategy strategy)
+        ModuleResolution ProbeFolders(IEnumerable<string> folders, ModuleSearchStrategy strategy)
         {
             foreach (string folder in folders)
             {
@@ -106,7 +120,7 @@ public sealed class ModuleResolver
         // Manifest redirects and KnownDLLs take precedence even when the file is absent.
         var entry = Manifest.Find(item => string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase));
         if (entry != null)
-            return entry.Path == SxsEntry.UnresolvedPath ? PeLease.Missing : Load(entry.Path, ModuleSearchStrategy.SxS);
+            return entry.Path == SxsEntry.UnresolvedPath ? ModuleResolution.Missing : Load(entry.Path, ModuleSearchStrategy.SxS);
 
         var known = Phlib.GetKnownDlls(Processor == "x86").Find(dll => string.Equals(dll, name, StringComparison.OrdinalIgnoreCase));
         if (known != null)
@@ -129,9 +143,8 @@ public sealed class ModuleResolver
             ?? Probe(Environment.GetFolderPath(Environment.SpecialFolder.Windows), ModuleSearchStrategy.WindowsFolder)
             ?? Probe(workingDirectory, ModuleSearchStrategy.WorkingDirectory)
             ?? ProbeFolders(pathFolders, ModuleSearchStrategy.Environment)
-            ?? (name.Length != 0 && Path.GetFullPath(name) == name && File.Exists(name)
-                ? Load(name, ModuleSearchStrategy.Fullpath) : null)
+            ?? (name.Length != 0 && Path.GetFullPath(name) == name ? Load(name, ModuleSearchStrategy.Fullpath) : null)
             ?? ProbeFolders(customFolders, ModuleSearchStrategy.UserDefined)
-            ?? PeLease.Missing;
+            ?? ModuleResolution.Missing;
     }
 }

@@ -37,9 +37,9 @@ sealed class NtKnownDlls : IPrettyPrintable
     }
 }
 
-sealed class NtApiSet(PE image = null) : IPrettyPrintable
+sealed class NtApiSet(PeSnapshot image = null) : IPrettyPrintable
 {
-    public ApiSetSchema Schema { get; } = image?.GetApiSetSchema() ?? Phlib.GetApiSetSchema();
+    public ApiSetSchema Schema { get; } = image?.ApiSetSchema ?? Phlib.GetApiSetSchema();
 
     public void PrettyPrint()
     {
@@ -57,10 +57,10 @@ sealed class PEManifest : IPrettyPrintable
     public string Manifest { get; }
     public XDocument XmlManifest { get; }
 
-    public PEManifest(PE image)
+    public PEManifest(PeSnapshot image)
     {
         filepath = image.Filepath;
-        Manifest = image.GetManifest();
+        Manifest = image.Manifest;
         if (Manifest.Length == 0)
             return;
 
@@ -95,9 +95,9 @@ sealed class PEManifest : IPrettyPrintable
     }
 }
 
-sealed class PEImports(PE image) : IPrettyPrintable
+sealed class PEImports(PeSnapshot image) : IPrettyPrintable
 {
-    public List<PeImportDll> Imports { get; } = image.GetImports();
+    public IReadOnlyList<PeImportDll> Imports { get; } = image.Imports;
 
     public void PrettyPrint()
     {
@@ -115,9 +115,9 @@ sealed class PEImports(PE image) : IPrettyPrintable
     }
 }
 
-sealed class PEExports(PE image) : IPrettyPrintable
+sealed class PEExports(PeSnapshot image) : IPrettyPrintable
 {
-    public List<PeExport> Exports { get; } = image.GetExports();
+    public IReadOnlyList<PeExport> Exports { get; } = image.Exports;
 
     public void PrettyPrint()
     {
@@ -134,7 +134,7 @@ sealed class PEExports(PE image) : IPrettyPrintable
     }
 }
 
-sealed class SxsDependencies(PE image) : IPrettyPrintable
+sealed class SxsDependencies(PeSnapshot image) : IPrettyPrintable
 {
     public SxsEntries SxS { get; } = SxsManifest.GetSxsEntries(image);
 
@@ -157,36 +157,10 @@ sealed class SxsDependencies(PE image) : IPrettyPrintable
     }
 }
 
-internal static class ManagedReferences
+sealed class PEModuleReferences(PeSnapshot image) : IPrettyPrintable
 {
-    public static List<T> Read<T>(PE pe, Func<ModuleDefinition, IEnumerable<T>> getReferences)
-    {
-        if (!pe.IsClrDll())
-            return [];
-
-        try
-        {
-            using var stream = File.OpenRead(pe.Filepath);
-            // A standalone netmodule has CLR metadata but no assembly manifest.
-            var module = ModuleDefinition.ReadModule(stream);
-            using var owner = (IDisposable)module.Assembly ?? module;
-            return (module.Assembly?.Modules ?? [module]).SelectMany(getReferences).ToList();
-        }
-        catch (BadImageFormatException)
-        {
-            return [];
-        }
-    }
-
-    public static List<ModuleReference> ReadModuleImports(PE pe) =>
-        Read(pe, module => module.ModuleReferences.Where(reference =>
-            FindPe.IsExternalModuleReference(module.Assembly?.Name.Name, reference.Name)));
-}
-
-sealed class PEModuleReferences(PE image) : IPrettyPrintable
-{
-    public IEnumerable<ModuleReference> ModuleReferences { get; } = ManagedReferences.Read(image,
-        module => module.ModuleReferences.Where(reference => reference.Name.Length > 0));
+    public IEnumerable<ModuleReference> ModuleReferences { get; } =
+        image.ModuleReferences.Where(reference => reference.Name.Length > 0);
 
     public void PrettyPrint()
     {
@@ -197,15 +171,14 @@ sealed class PEModuleReferences(PE image) : IPrettyPrintable
     }
 }
 
-sealed class PEAssemblyReferences(PE image) : IPrettyPrintable
+sealed class PEAssemblyReferences(PeSnapshot image) : IPrettyPrintable
 {
-    public IEnumerable<AssemblyNameReference> AssemblyReferences { get; } =
-        ManagedReferences.Read(image, module => module.AssemblyReferences);
+    public IEnumerable<AssemblyNameReference> AssemblyReferences { get; } = image.AssemblyReferences;
 
     public void PrettyPrint()
     {
         Console.WriteLine($"[-] Assembly references listing for file : {image.Filepath}");
-        using var resolver = new ManagedAssemblySearch(image.Filepath).CreateResolver();
+        using var resolver = new ManagedAssemblySearch(image).CreateResolver();
         foreach (var reference in AssemblyReferences)
         {
             try
@@ -269,7 +242,7 @@ class PeDependencies : IPrettyPrintable
     private readonly Queue<PeDependencyItem> pending = new();
     private readonly HashSet<string> expandedPaths = new(StringComparer.OrdinalIgnoreCase);
 
-    public PeDependencies(BinaryCache cache, PE application, int recursionDepth)
+    public PeDependencies(BinaryCache cache, PeSnapshot application, int recursionDepth)
     {
         this.cache = cache;
         resolver = new ModuleResolver(cache, application);
@@ -283,7 +256,7 @@ class PeDependencies : IPrettyPrintable
             var item = pending.Dequeue();
             try
             {
-                ResolveDirectImports(item, application);
+                ResolveDirectImports(item);
             }
             catch (Exception ex)
             {
@@ -316,27 +289,26 @@ class PeDependencies : IPrettyPrintable
         return branch;
     }
 
-    private void ResolveDirectImports(PeDependencyItem item, PE application)
+    private void ResolveDirectImports(PeDependencyItem item)
     {
-        using var lease = item == Root ? null : cache.GetBinary(item.Filepath);
-        var module = item == Root ? application : lease.Module;
+        var module = cache.GetBinary(item.Filepath);
         if (module == null)
             return;
 
         HashSet<ModuleCacheKey> imports = [];
-        foreach (var import in module.GetImports())
+        foreach (var import in module.Imports)
             AddImport(import.Name, isRequired: !import.IsDelayLoad());
 
-        foreach (var reference in ManagedReferences.ReadModuleImports(module))
+        foreach (var reference in module.ExternalModules)
             AddImport(reference.Name, isRequired: false, isManaged: true);
 
         void AddImport(string name, bool isRequired, bool isManaged = false)
         {
-            using var resolved = resolver.ResolveImport(name, isRequired, item.Filepath, isManaged);
+            var resolved = resolver.ResolveImport(name, isRequired, item.Filepath, isManaged);
             if (resolved.Strategy == ModuleSearchStrategy.ApiSetWithoutHost)
                 return;
 
-            var key = new ModuleCacheKey(name, resolved.Module?.Filepath);
+            var key = new ModuleCacheKey(name, resolved.Filepath);
             if (imports.Add(key))
                 item.Dependencies.Add(AddModule(key, resolved.Strategy, item));
         }
@@ -351,14 +323,13 @@ static class Program
     {
         var Usage = @"Command line tool for dumping dependencies and various utilities.
 
-Usage : Dependencies.exe [-h] [-json] [-cache] [-depth DEPTH] [-apisets | -knowndll | -wcpex WCPEX | -apisetsdll <FILE> | -manifest <FILE> | -sxsentries <FILE> | -imports <FILE> | -exports <FILE> | -assemblyrefs <FILE> | -modulerefs <FILE> | -modules <FILE> | -chain <FILE>]
+Usage : Dependencies.exe [-h] [-json] [-depth DEPTH] [-apisets | -knowndll | -wcpex WCPEX | -apisetsdll <FILE> | -manifest <FILE> | -sxsentries <FILE> | -imports <FILE> | -exports <FILE> | -assemblyrefs <FILE> | -modulerefs <FILE> | -modules <FILE> | -chain <FILE>]
 
 Exactly one command must be specified.
 
 Options :
   -h, -help : display this help
   -json : activate json output.
-  -cache : load and use binary cache in order to prevent dll file locking.
   -depth DEPTH : limit recursion depth when analysing loaded modules or dependency chain. Default value is infinite.
   -apisets : dump the system's ApiSet schema (api set dll -> host dll)
   -knowndll : dump the system's 32-bit and 64-bit known DLLs
@@ -381,14 +352,14 @@ Options :
         Phlib.InitializePhLib();
 
         int depth = 0;
-        bool help = false, json = false, useCache = false;
+        bool help = false, json = false;
         string command = null;
         string manifest = null;
         var options = new OptionSet
         {
             { "h|help", _ => help = true },
             { "json", _ => json = true },
-            { "cache", _ => useCache = true },
+            { "cache", _ => { } }, // Accept older command lines. All analyses now use memory only.
             { "d|depth=", (int value) => depth = value },
             { "wcpex=", value => manifest = value }
         };
@@ -428,10 +399,18 @@ Options :
             return;
         }
 
-        // No CLI command displays checksum validity. Avoid scanning every byte on each import probe.
-        using var cache = BinaryCache.Create(useCache, verifyChecksums: false);
-        using var root = cache.GetBinary(path);
-        if (root.Module is not { } pe)
+        // Only read the metadata needed by this command. No CLI command displays checksum validity.
+        var cache = new BinaryCache(command switch
+        {
+            "apisetsdll" => PeReadOptions.ApiSetSchema,
+            "manifest" or "sxsentries" => PeReadOptions.Manifest | PeReadOptions.ManagedReferences,
+            "imports" => PeReadOptions.Imports,
+            "exports" => PeReadOptions.Exports,
+            "assemblyrefs" or "modulerefs" => PeReadOptions.ManagedReferences,
+            "chain" or "modules" => PeReadOptions.Dependencies,
+            _ => throw new ArgumentException($"Unknown command {command}")
+        });
+        if (cache.GetBinary(path) is not { } pe)
         {
             Console.Error.WriteLine($"[x] Could not load file {path} as a PE");
             return;

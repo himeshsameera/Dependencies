@@ -10,6 +10,22 @@ namespace Dependencies.Test;
 public class GuiTests
 {
     [Test]
+    public void DisplaysTheDemanglerWithoutChangingTheImportName()
+    {
+        var image = PeSnapshot.Read(TestEnvironment.TestDataPath("DevicePairingFolder.dll"));
+        var imports = image.Imports.SelectMany(dll => dll.ImportList);
+        const string decorated = "??1type_info@@UEAA@XZ";
+        var symbol = imports.First(import => import.Name == decorated);
+        var row = new DisplayPeImport(symbol, symbol.ModuleName, true);
+        Assert.That(row.Demangler, Is.EqualTo("LLVM"));
+        Assert.That(symbol.Name, Is.EqualTo(decorated));
+
+        var plain = new DisplayPeExport(image.Exports.First(export => export.Name == "DllCanUnloadNow"));
+        Assert.That(plain.Demangler, Is.EqualTo("None"));
+        Assert.That(plain.Name, Is.EqualTo("DllCanUnloadNow"));
+    }
+
+    [Test]
     public void SearchFolderCommandsTrackSelectionAndOrdering()
     {
         var folders = new SearchFolderViewModel("working", ["first"]);

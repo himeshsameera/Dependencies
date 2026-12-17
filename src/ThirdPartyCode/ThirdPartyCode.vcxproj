@@ -115,19 +115,19 @@
     <ClCompile Include="$(ThirdPartySourcesDir)\processhacker\phlib\sha256.c" />
     <ClCompile Include="$(ThirdPartySourcesDir)\processhacker\phlib\util.c" />
     <ClCompile Include="$(ThirdPartySourcesDir)\processhacker\phlib\svcsup.c" />
-    <ClCompile Include="$(ThirdPartySourcesDir)\processhacker\phlib\symprv.c" />
     <ClCompile Include="$(ThirdPartySourcesDir)\processhacker\phlib\sync.c" />
     <ClCompile Include="$(ThirdPartySourcesDir)\processhacker\phlib\treenew.c" />
     <ClCompile Include="$(ThirdPartySourcesDir)\processhacker\phlib\verify.c" />
     <ClCompile Include="$(ThirdPartySourcesDir)\processhacker\phlib\workqueue.c" />
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="$(ThirdPartySourcesDir)\demumble\third_party\libcxxabi\cxa_demangle.cpp">
-      <PreprocessorDefinitions>_LIBCXXABI_FUNC_VIS=;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-    </ClCompile>
-    <ClCompile Include="$(ThirdPartySourcesDir)\llvm-demangle\lib\Demangle\ItaniumDemangle.cpp" />
-    <ClCompile Include="$(ThirdPartySourcesDir)\llvm-demangle\lib\Demangle\MicrosoftDemangle.cpp" />
-    <ClCompile Include="$(ThirdPartySourcesDir)\llvm-demangle\lib\Demangle\MicrosoftDemangleNodes.cpp" />
+    <ClInclude Include="include\llvm\Config\llvm-config.h" />
+    <ClCompile Include="$(ThirdPartySourcesDir)\llvm-project\llvm\lib\Demangle\Demangle.cpp" />
+    <ClCompile Include="$(ThirdPartySourcesDir)\llvm-project\llvm\lib\Demangle\DLangDemangle.cpp" />
+    <ClCompile Include="$(ThirdPartySourcesDir)\llvm-project\llvm\lib\Demangle\ItaniumDemangle.cpp" />
+    <ClCompile Include="$(ThirdPartySourcesDir)\llvm-project\llvm\lib\Demangle\MicrosoftDemangle.cpp" />
+    <ClCompile Include="$(ThirdPartySourcesDir)\llvm-project\llvm\lib\Demangle\MicrosoftDemangleNodes.cpp" />
+    <ClCompile Include="$(ThirdPartySourcesDir)\llvm-project\llvm\lib\Demangle\RustDemangle.cpp" />
     <None Include="GetThirdPartySources.ps1" />
     <None Include="LibSxS.patch" />
     <None Include="ProcessHacker.patch" />

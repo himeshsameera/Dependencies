@@ -1,7 +1,7 @@
 #include "UnmanagedPh.h"
 
-UnmanagedPE::UnmanagedPE(const wchar_t* path)
-    : loaded(NT_SUCCESS(PhLoadMappedImage(const_cast<PWSTR>(path), nullptr, TRUE, &image)))
+UnmanagedPE::UnmanagedPE(HANDLE file)
+    : loaded(NT_SUCCESS(PhLoadMappedImage(nullptr, file, TRUE, &image)))
 {
 }
 

@@ -1,73 +1,62 @@
 #include "ClrPhlib.h"
-#include <vcclr.h>
 
 using namespace Dependencies::ClrPh;
 
-PE::PE(String^ filepath) : Filepath(filepath)
+PeReader::~PeReader()
 {
+    this->!PeReader();
 }
 
-PE::~PE()
-{
-    this->!PE();
-}
-
-PE::!PE()
+PeReader::!PeReader()
 {
     delete m_Impl;
     m_Impl = nullptr;
-    LoadSuccessful = false;
 }
 
-bool PE::Load()
+PeReader::PeReader(IO::FileStream^ stream, bool verifyChecksum)
 {
-    return Load(true);
+    // Borrow the caller's handle just for mapping so Cecil can read the same file.
+    auto handle = stream->SafeFileHandle;
+    bool added = false;
+    try
+    {
+        handle->DangerousAddRef(added);
+        m_Impl = new UnmanagedPE(handle->DangerousGetHandle().ToPointer());
+    }
+    finally
+    {
+        if (added)
+            handle->DangerousRelease();
+    }
+    if (m_Impl->loaded)
+        Properties = gcnew PeProperties(m_Impl->image, verifyChecksum);
 }
 
-bool PE::Load(bool verifyChecksum)
+PeProperties::PeProperties(PH_MAPPED_IMAGE& image, bool verifyChecksum)
 {
-    pin_ptr<const wchar_t> path = PtrToStringChars(Filepath);
-    delete m_Impl;
-    m_Impl = nullptr;
-    m_Impl = new UnmanagedPE(path);
-    LoadSuccessful = m_Impl->loaded;
-    if (!LoadSuccessful)
-        return false;
-
-    auto& image = m_Impl->image;
     const auto& file = image.NtHeaders->FileHeader;
     const auto& header = image.NtHeaders->OptionalHeader;
-    Properties = gcnew PeProperties();
-    Properties->Machine = file.Machine;
-    Properties->FileSize = image.Size;
-    Properties->Characteristics = file.Characteristics;
-    Properties->Checksum = header.CheckSum;
-    Properties->ChecksumVerified = verifyChecksum;
-    Properties->CorrectChecksum = verifyChecksum && header.CheckSum == PhCheckSumMappedImage(&image);
-    Properties->Subsystem = header.Subsystem;
-    Properties->SubsystemVersion = gcnew Tuple<Int16, Int16>(header.MajorSubsystemVersion, header.MinorSubsystemVersion);
-    Properties->SizeOfImage = header.SizeOfImage;
-    Properties->EntryPoint = header.AddressOfEntryPoint;
+    Machine = file.Machine;
+    FileSize = image.Size;
+    Characteristics = file.Characteristics;
+    Checksum = header.CheckSum;
+    ChecksumVerified = verifyChecksum;
+    CorrectChecksum = verifyChecksum && header.CheckSum == PhCheckSumMappedImage(&image);
+    Subsystem = header.Subsystem;
+    SubsystemVersion = gcnew Tuple<Int16, Int16>(header.MajorSubsystemVersion, header.MinorSubsystemVersion);
+    SizeOfImage = header.SizeOfImage;
+    EntryPoint = header.AddressOfEntryPoint;
 
     // ImageBase has a different offset and width in PE32. The fields above share offsets.
-    Properties->ImageBase = image.Magic == IMAGE_NT_OPTIONAL_HDR32_MAGIC
+    ImageBase = image.Magic == IMAGE_NT_OPTIONAL_HDR32_MAGIC
         ? image.NtHeaders32->OptionalHeader.ImageBase : header.ImageBase;
-
-    m_Exports = gcnew Lazy<List<PeExport^>^>(gcnew Func<List<PeExport^>^>(this, &PE::GetExportsInternal));
-    m_Imports = gcnew Lazy<List<PeImportDll^>^>(gcnew Func<List<PeImportDll^>^>(this, &PE::GetImportsInternal));
-    return true;
 }
 
-List<PeExport^>^ PE::GetExports()
-{
-    return LoadSuccessful ? m_Exports->Value : gcnew List<PeExport^>();
-}
-
-List<PeExport^>^ PE::GetExportsInternal()
+List<PeExport^>^ PeReader::GetExports()
 {
     auto result = gcnew List<PeExport^>();
     PH_MAPPED_IMAGE_EXPORTS exports{};
-    if (NT_SUCCESS(PhGetMappedImageExports(&exports, &m_Impl->image)))
+    if (m_Impl && m_Impl->loaded && NT_SUCCESS(PhGetMappedImageExports(&exports, &m_Impl->image)))
     {
         for (ULONG i = 0; i < exports.NumberOfEntries; ++i)
         {
@@ -78,14 +67,12 @@ List<PeExport^>^ PE::GetExportsInternal()
     return result;
 }
 
-List<PeImportDll^>^ PE::GetImports()
-{
-    return LoadSuccessful ? m_Imports->Value : gcnew List<PeImportDll^>();
-}
-
-List<PeImportDll^>^ PE::GetImportsInternal()
+List<PeImportDll^>^ PeReader::GetImports(bool includeSymbols)
 {
     auto result = gcnew List<PeImportDll^>();
+    if (!m_Impl || !m_Impl->loaded)
+        return result;
+
     for (auto readImports : { PhGetMappedImageImports, PhGetMappedImageDelayImports })
     {
         PH_MAPPED_IMAGE_IMPORTS imports{};
@@ -93,14 +80,14 @@ List<PeImportDll^>^ PE::GetImportsInternal()
             continue;
 
         for (ULONG i = 0; i < imports.NumberOfDlls; ++i)
-            result->Add(gcnew PeImportDll(&imports, i));
+            result->Add(gcnew PeImportDll(&imports, i, includeSymbols));
     }
     return result;
 }
 
-String^ PE::GetManifest()
+String^ PeReader::GetManifest()
 {
-    if (!LoadSuccessful)
+    if (!m_Impl || !m_Impl->loaded)
         return String::Empty;
 
     auto manifest = m_Impl->GetManifest();
@@ -108,19 +95,14 @@ String^ PE::GetManifest()
         Text::Encoding::UTF8->GetString(manifest.data(), static_cast<int>(manifest.size()));
 }
 
-bool PE::IsWow64Dll()
-{
-    return static_cast<USHORT>(Properties->Machine) == IMAGE_FILE_MACHINE_I386;
-}
-
-bool PE::IsClrDll()
+bool PeReader::IsClrDll()
 {
     PIMAGE_DATA_DIRECTORY directory;
-    return LoadSuccessful && NT_SUCCESS(PhGetMappedImageDataEntry(&m_Impl->image,
+    return m_Impl && m_Impl->loaded && NT_SUCCESS(PhGetMappedImageDataEntry(&m_Impl->image,
         IMAGE_DIRECTORY_ENTRY_COM_DESCRIPTOR, &directory)) && directory->VirtualAddress != 0;
 }
 
-String^ PE::GetProcessor()
+String^ PeReader::GetProcessor()
 {
     switch (static_cast<USHORT>(Properties->Machine))
     {
@@ -130,10 +112,4 @@ String^ PE::GetProcessor()
         case IMAGE_FILE_MACHINE_AMD64: return "amd64";
         default: return "unknown";
     }
-}
-
-bool PE::CheckProcessor(String^ processor)
-{
-    auto machine = GetProcessor();
-    return machine == processor || (machine == "arm64" && processor == "amd64");
 }

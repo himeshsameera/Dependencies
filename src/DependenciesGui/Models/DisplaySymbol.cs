@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Dependencies.ClrPh;
 using Dependencies.Properties;
 
 namespace Dependencies;
@@ -14,10 +15,9 @@ public abstract partial class DisplaySymbol : ObservableObject, IFilterable
 
     protected DisplaySymbol(string name, ushort? ordinal)
     {
-        var (demangler, result) = App.Symbols.UndecorateName(name);
-        Demangler = demangler.ToString();
         decorated = ordinal.HasValue ? $"Ordinal_{ordinal}" : name;
-        undecorated = !ordinal.HasValue && result.Length > 0 ? result : decorated;
+        var result = ordinal.HasValue ? "" : SymbolDemangler.UndecorateName(name);
+        undecorated = result.Length > 0 ? result : decorated;
         if (undecorated != decorated)
             PropertyChangedEventManager.AddHandler(Settings.Default, UndecorateChanged, nameof(Settings.Undecorate));
     }
@@ -25,7 +25,7 @@ public abstract partial class DisplaySymbol : ObservableObject, IFilterable
     private void UndecorateChanged(object sender, PropertyChangedEventArgs e) => OnPropertyChanged(nameof(Name));
 
     public string Name => Settings.Default.Undecorate ? undecorated : decorated;
-    public string Demangler { get; }
+    public string Demangler => undecorated == decorated ? "None" : "LLVM";
     public virtual string FilterName => Name;
 
     [RelayCommand]

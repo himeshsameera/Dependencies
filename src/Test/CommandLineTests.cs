@@ -21,7 +21,8 @@ public class CommandLineTests
     {
         string output = RunSuccessfully(arguments);
 
-        Assert.That(output, Does.Contain("Usage : Dependencies.exe [-h] [-json] [-cache] [-depth DEPTH]"));
+        Assert.That(output, Does.Contain("Usage : Dependencies.exe [-h] [-json] [-depth DEPTH]"));
+        Assert.That(output, Does.Not.Contain("-cache"));
     }
 
     [TestCase("-knowndll", "ntdll.dll")]
@@ -733,9 +734,8 @@ public class CommandLineTests
         }
     }
 
-    [TestCase(false)]
-    [TestCase(true)]
-    public void ReportsMissingApiSetHostAndContinuesWithOtherImports(bool useCache)
+    [Test]
+    public void ReportsMissingApiSetHostAndContinuesWithOtherImports()
     {
         string directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))).FullName;
         try
@@ -750,9 +750,7 @@ public class CommandLineTests
                 </assembly>
                 """);
 
-            string output = RunSuccessfully(useCache
-                ? ["-cache", "-modules", "-depth", "1", path]
-                : ["-modules", "-depth", "1", path]);
+            string output = RunSuccessfully("-modules", "-depth", "1", path);
 
             Assert.That(output, Does.Contain($"[NOT_FOUND] {contract}"));
             Assert.That(output, Does.Contain($"user32.dll : {Path.Combine(Environment.SystemDirectory, "user32.dll")}").IgnoreCase);
@@ -792,7 +790,7 @@ public class CommandLineTests
     }
 
     [Test]
-    public void RelativeSelfImportIsALeafWithoutTheDiskCache()
+    public void RelativeSelfImportIsALeaf()
     {
         string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".dll");
         try
@@ -1042,12 +1040,13 @@ public class CommandLineTests
     }
 
     [Test]
-    public void ListsResolvedModulesWithCacheEnabled()
+    public void LegacyCacheSwitchDoesNotChangeModuleListing()
     {
         string executable = TestEnvironment.TestDataPath("changepk.exe");
         string kernel32 = Path.Combine(Environment.SystemDirectory, "kernel32.dll");
         string output = RunSuccessfully("-cache", "-modules", "-depth", "1", executable);
 
+        Assert.That(output, Is.EqualTo(RunSuccessfully("-modules", "-depth", "1", executable)));
         Assert.That(output, Does.Contain($"[ROOT] changepk.exe : {executable}"));
         Assert.That(output, Does.Contain($"KERNEL32.dll : {kernel32}").IgnoreCase);
     }

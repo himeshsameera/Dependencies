@@ -16,14 +16,6 @@ public enum class CLRPH_ARCH
     ARM64 = 3
 };
 
-public enum class CLRPH_DEMANGLER
-{
-    None,
-    Demumble,
-    LLVMItanium,
-    LLVMMicrosoft,
-    Microsoft
-};
 #pragma endregion ENUMS
 
 #pragma region TYPES
@@ -69,12 +61,12 @@ private:
 };
 
 public ref struct PeImport {
-    UInt16 Hint;
-    UInt16 Ordinal;
-    String ^ Name;
-    String ^ ModuleName;
-    Boolean ImportByOrdinal;
-    Boolean DelayImport;
+    initonly UInt16 Hint;
+    initonly UInt16 Ordinal;
+    initonly String^ Name;
+    initonly String^ ModuleName;
+    initonly Boolean ImportByOrdinal;
+    initonly Boolean DelayImport;
 
 internal:
     PeImport(const PH_MAPPED_IMAGE_IMPORT_ENTRY& entry, String^ moduleName, bool delayImport);
@@ -82,69 +74,63 @@ internal:
 
 public ref struct PeImportDll {
 public:
-    Int64 Flags;
-    String ^Name;
-    Int64 NumberOfEntries;
-    List<PeImport^>^ ImportList;
+    initonly Int64 Flags;
+    initonly String^ Name;
+    initonly Int64 NumberOfEntries;
+    initonly IReadOnlyList<PeImport^>^ ImportList;
 
     bool IsDelayLoad();
 
 internal:
-    PeImportDll(PH_MAPPED_IMAGE_IMPORTS* imports, ULONG index);
+    PeImportDll(PH_MAPPED_IMAGE_IMPORTS* imports, ULONG index, bool includeSymbols);
+
+private:
+    static initonly IReadOnlyList<PeImport^>^ EmptyImports = Array::AsReadOnly(Array::Empty<PeImport^>());
 };
 
 public ref struct PeExport {
-    UInt16 Ordinal;
-    String ^  Name; // may be NULL.
-    Boolean ExportByOrdinal;
-    Int64   VirtualAddress;
-    String ^  ForwardedName;
+    initonly UInt16 Ordinal;
+    initonly String^ Name;
+    initonly Boolean ExportByOrdinal;
+    initonly Int64 VirtualAddress;
+    initonly String^ ForwardedName;
 
 internal:
     static PeExport^ FromMapimg(PH_MAPPED_IMAGE_EXPORTS* exports, ULONG index);
+
+private:
+    PeExport(const PH_MAPPED_IMAGE_EXPORT_ENTRY& entry, const PH_MAPPED_IMAGE_EXPORT_FUNCTION& function);
 };
 
 public ref struct PeProperties {
-    Int16 Machine;
+    initonly Int16 Machine;
+    initonly Int64 ImageBase;
+    initonly Int32 SizeOfImage;
+    initonly Int64 EntryPoint;
+    initonly Int32 Checksum;
+    initonly Boolean ChecksumVerified;
+    initonly Boolean CorrectChecksum;
+    initonly Int16 Subsystem;
+    initonly Tuple<Int16, Int16>^ SubsystemVersion;
+    initonly Int16 Characteristics;
+    initonly UInt64 FileSize;
 
-    Int64 ImageBase;
-    Int32  SizeOfImage;
-    Int64 EntryPoint;
-
-    Int32 Checksum;
-    Boolean ChecksumVerified;
-    Boolean CorrectChecksum;
-
-    Int16 Subsystem;
-    Tuple<Int16, Int16> ^SubsystemVersion;
-
-    Int16 Characteristics;
-
-    UInt64 FileSize;
+internal:
+    PeProperties(PH_MAPPED_IMAGE& image, bool verifyChecksum);
 };
 
-// C# visible class representing a parsed PE file
-public ref class PE
+// Short-lived reader. Only the managed values returned by it may outlive the mapping.
+public ref class PeReader sealed
 {
 public:
-    PE(_In_ String^ Filepath);
-    ~PE();
-
-    // Map the PE, read its headers and verify the checksum by default.
-    bool Load();
-
-    // The header checksum is always available. Only use CorrectChecksum when ChecksumVerified is true.
-    bool Load(bool verifyChecksum);
-
-    // Identify I386 inputs, including AnyCPU assemblies.
-    bool IsWow64Dll();
+    PeReader(IO::FileStream^ file, bool verifyChecksum);
+    ~PeReader();
 
     // Check for a CLR header.
     bool IsClrDll();
 
     // Architecture of the input image.
     String^ GetProcessor();
-    bool CheckProcessor(String^ ProcessorArch);
 
     // Return the ApiSetSchema
     ApiSetSchema^ GetApiSetSchema();
@@ -153,36 +139,18 @@ public:
     List<PeExport ^>^ GetExports();
 
     // Return the list of functions imported by the PE, bundled by Dll name
-    List<PeImportDll ^>^ GetImports();
+    List<PeImportDll ^>^ GetImports(bool includeSymbols);
 
     // Retrieve the manifest embedded within the PE
     // Return an empty string if there is none.
     String^ GetManifest();
 
     // PE properties parsed from the NT header
-    PeProperties ^Properties;
-
-    // Check if the specified file has been successfully parsed as a PE file.
-    Boolean LoadSuccessful;
-
-    // Path to PE file.
-    String^ Filepath;
-
-protected:
-    // Deallocate the native object on the finalizer just in case no destructor is called
-    !PE();
+    initonly PeProperties^ Properties;
 
 private:
-
-    // C++ part interfacing with phlib
+    !PeReader();
     UnmanagedPE * m_Impl;
-
-    // local cache for imports and exports list
-    Lazy<List<PeImportDll^>^>^ m_Imports;
-    Lazy<List<PeExport^>^>^ m_Exports;
-
-    List<PeExport^>^ GetExportsInternal();
-    List<PeImportDll^>^ GetImportsInternal();
 };
 
 }

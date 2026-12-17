@@ -19,32 +19,20 @@
       <RowDefinition Height="Auto" />
       <RowDefinition Height="Auto" />
       <RowDefinition Height="Auto" />
-      <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
       <RowDefinition Height="Auto" />
     </Grid.RowDefinitions>
-
-    <Label Margin="5"
-           Grid.Row="0"
-           Grid.Column="0"
-           Content="Binary cache"
-           HorizontalAlignment="Left"
-           VerticalAlignment="Center" />
-
-    <CheckBox Margin="5" Grid.Row="0" Grid.Column="1" VerticalAlignment="Center"
-              Content="Analyze a cached copy to keep the original file unlocked"
-              IsChecked="{Binding Preferences.UseCache}" />
 
     <!-- Previewer Path selection -->
     <Label Content="Peviewer path:"
            Margin="5"
            Grid.Column="0"
-           Grid.Row="1"
+           Grid.Row="0"
            HorizontalAlignment="Left"
            VerticalAlignment="Center" />
 
     <Grid Margin="5"
-          Grid.Row="1"
+          Grid.Row="0"
           Grid.Column="1">
 
       <Grid.ColumnDefinitions>
@@ -67,7 +55,7 @@
 
     <!-- Tree build behaviour selection -->
     <Label Margin="5"
-           Grid.Row="2"
+           Grid.Row="1"
            Grid.Column="0"
            Content="Tree build behaviour:"
            HorizontalAlignment="Left"
@@ -75,14 +63,14 @@
 
     <ComboBox x:Name="TreeBuildCombo"
               Margin="5"
-              Grid.Row="2"
+              Grid.Row="1"
               Grid.Column="1"
               ItemsSource="{Binding Preferences.TreeModes}"
               SelectedItem="{Binding Preferences.TreeMode}" />
 
     <!-- Tree depth -->
     <Label Margin="5"
-           Grid.Row="3"
+           Grid.Row="2"
            Grid.Column="0"
            Content="Tree depth:"
            HorizontalAlignment="Left"
@@ -90,7 +78,7 @@
 
     <TextBox Name="TreeDepthValue"
              PreviewTextInput="NumericOnly"
-             Grid.Row="3"
+             Grid.Row="2"
              Grid.Column="1"
              Margin="5"
              Text="{Binding Preferences.TreeDepth}"
@@ -100,7 +88,7 @@
 
     <!-- Font family selection -->
     <Label Margin="5"
-           Grid.Row="4"
+           Grid.Row="3"
            Grid.Column="0"
            Content="Font family:"
            HorizontalAlignment="Left"
@@ -110,7 +98,7 @@
              ItemsSource="{Binding Preferences.FontChoices}"
              SelectedItem="{Binding Preferences.SelectedFont}"
              Margin="5"
-             Grid.Row="4"
+             Grid.Row="3"
              Grid.Column="1">
       <ListBox.ItemTemplate>
         <DataTemplate>
@@ -121,7 +109,7 @@
 
 
     <!-- Buttons -->
-    <StackPanel Grid.Row="5"
+    <StackPanel Grid.Row="4"
                 Grid.Column="1"
                 Orientation="Horizontal"
                 HorizontalAlignment="Right">

@@ -157,19 +157,4 @@ internal sealed partial class Settings : global::System.Configuration.Applicatio
             this["TreeDepth"] = value;
         }
     }
-
-    [global::System.Configuration.UserScopedSettingAttribute()]
-    [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-    [global::System.Configuration.DefaultSettingValueAttribute("True")]
-    public bool BinaryCacheOptionValue
-    {
-        get
-        {
-            return ((bool)(this["BinaryCacheOptionValue"]));
-        }
-        set
-        {
-            this["BinaryCacheOptionValue"] = value;
-        }
-    }
 }

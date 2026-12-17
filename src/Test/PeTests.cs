@@ -1,6 +1,6 @@
 using System;
 using System.IO;
-using Dependencies.ClrPh;
+using System.Linq;
 using NUnit.Framework;
 
 namespace Dependencies.Test;
@@ -20,11 +20,9 @@ public class PeTests
         reader.BaseStream.Position = ntHeaders + 4 + 20 + 28;
         uint expectedBase = reader.ReadUInt32();
 
-        using var image = new PE(path);
-        Assert.That(image.Load(), Is.True);
+        var image = PeSnapshot.Read(path);
         Assert.That(image.Properties.ImageBase, Is.EqualTo(expectedBase));
-        var imports = image.GetImports();
-        image.Dispose();
+        var imports = image.Imports;
         Assert.That(imports, Is.Not.Empty);
         Assert.That(imports[0].Name, Is.Not.Empty);
         Assert.That(imports[0].ImportList, Is.Not.Empty);
@@ -35,16 +33,27 @@ public class PeTests
     public void SkippingChecksumVerificationPreservesHeaderAndImports()
     {
         string path = TestEnvironment.TestDataPath("DevicePairingFolder.dll");
-        using var verified = new PE(path);
-        using var uncheckedImage = new PE(path);
-        Assert.That(verified.Load(), Is.True);
-        Assert.That(uncheckedImage.Load(verifyChecksum: false), Is.True);
+        var verified = PeSnapshot.Read(path);
+        var uncheckedImage = PeSnapshot.Read(path, PeReadOptions.Imports);
 
         Assert.That(verified.Properties.ChecksumVerified, Is.True);
         Assert.That(verified.Properties.CorrectChecksum, Is.True);
         Assert.That(uncheckedImage.Properties.ChecksumVerified, Is.False);
         Assert.That(uncheckedImage.Properties.Checksum, Is.EqualTo(verified.Properties.Checksum));
-        Assert.That(uncheckedImage.GetImports().ConvertAll(import => import.Name),
-            Is.EqualTo(verified.GetImports().ConvertAll(import => import.Name)));
+        Assert.That(uncheckedImage.Imports.Select(import => import.Name),
+            Is.EqualTo(verified.Imports.Select(import => import.Name)));
+    }
+
+    [Test]
+    public void DependencyListingSkipsSymbolsAndChecksums()
+    {
+        string path = TestEnvironment.TestDataPath("DevicePairingFolder.dll");
+        var full = PeSnapshot.Read(path);
+        var listing = PeSnapshot.Read(path, PeReadOptions.Dependencies);
+        Assert.That(listing.Properties.ChecksumVerified, Is.False);
+        Assert.That(listing.Exports, Is.Empty);
+        Assert.That(listing.Imports.Select(import => (import.Name, import.IsDelayLoad())),
+            Is.EqualTo(full.Imports.Select(import => (import.Name, import.IsDelayLoad()))));
+        Assert.That(listing.Imports.SelectMany(import => import.ImportList), Is.Empty);
     }
 }

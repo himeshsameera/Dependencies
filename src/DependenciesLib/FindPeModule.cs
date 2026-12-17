@@ -3,8 +3,6 @@ using System.IO;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
-using Dependencies.ClrPh;
-
 namespace Dependencies;
 
 public enum ModuleSearchStrategy
@@ -43,9 +41,9 @@ public static class FindPe
     };
     private static readonly string FrameworkGac = Path.Combine(FrameworkRoot, "assembly") + Path.DirectorySeparatorChar;
 
-    public static string GetTargetProcessor(PE root)
+    public static string GetTargetProcessor(PeSnapshot root)
     {
-        if (root.IsWow64Dll() && root.IsClrDll())
+        if (root.IsAnyCpu)
         {
             try
             {
@@ -54,19 +52,19 @@ public static class FindPe
                 foreach (var framework in FrameworkDirectories)
                 {
                     if (file.FullName.StartsWith(framework.Value, StringComparison.OrdinalIgnoreCase))
-                        return ManagedAssemblySearch.GetAppProcessor(file.FullName, config: null, frameworkProcessor: framework.Key);
+                        return framework.Key;
                 }
 
                 string config = ManagedAssemblySearch.FindRuntimeConfig(file, out _);
                 if (config != null || file.Extension.Equals(".exe", StringComparison.OrdinalIgnoreCase))
-                    return ManagedAssemblySearch.GetAppProcessor(file.FullName, config);
+                    return ManagedAssemblySearch.GetHostProcessor(file.FullName, config);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or BadImageFormatException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // Fall back to the PE header when the CLR metadata cannot be read.
+                // Fall back to the PE header when the runtime configuration cannot be read.
             }
         }
-        return root.GetProcessor();
+        return root.Processor;
     }
 
     public static string GetSystemPath(string processor) => processor switch

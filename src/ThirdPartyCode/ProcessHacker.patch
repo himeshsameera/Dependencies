@@ -113,24 +113,6 @@ index 6939b32..82475cd 100644
      if (
          (rva >= Exports->DataDirectory->VirtualAddress) &&
          (rva < Exports->DataDirectory->VirtualAddress + Exports->DataDirectory->Size)
-diff --git a/phlib/symprv.c b/phlib/symprv.c
-index 399b218..74a80c9 100644
---- a/phlib/symprv.c
-+++ b/phlib/symprv.c
-@@ -275,10 +275,10 @@ VOID PhpSymbolProviderCompleteInitialization(
-         PPH_STRING dbghelpName;
-         PPH_STRING symsrvName;
-
--#ifdef _WIN64
--        PhMoveReference(&winsdkPath, PhConcatStringRefZ(&winsdkPath->sr, L"\\Debuggers\\x64\\"));
-+#if defined(_M_ARM64)
-+        PhMoveReference(&winsdkPath, PhConcatStringRefZ(&winsdkPath->sr, L"\\Debuggers\\arm64\\"));
- #else
--        PhMoveReference(&winsdkPath, PhConcatStringRefZ(&winsdkPath->sr, L"\\Debuggers\\x86\\"));
-+        PhMoveReference(&winsdkPath, PhConcatStringRefZ(&winsdkPath->sr, L"\\Debuggers\\x64\\"));
- #endif
-
-         if (dbghelpName = PhConcatStringRef2(&winsdkPath->sr, &dbghelpFileName))
 diff --git a/phnt/include/ntioapi.h b/phnt/include/ntioapi.h
 index b015567..a93da8a 100644
 --- a/phnt/include/ntioapi.h

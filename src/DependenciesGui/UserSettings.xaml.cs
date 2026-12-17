@@ -118,9 +118,6 @@ public sealed partial class UserSettingsViewModel : ObservableObject
     private string peViewerPath = Settings.Default.PeViewerPath;
 
     [ObservableProperty]
-    private bool useCache = Settings.Default.BinaryCacheOptionValue;
-
-    [ObservableProperty]
     private int treeDepth = Settings.Default.TreeDepth;
 
     [ObservableProperty]
@@ -155,7 +152,6 @@ public sealed partial class UserSettingsViewModel : ObservableObject
         settings.PeViewerPath = PeViewerPath;
         settings.TreeDepth = TreeDepth;
         settings.TreeBuildBehaviour = TreeMode.ToString();
-        settings.BinaryCacheOptionValue = UseCache;
         if (SelectedFont != null)
             settings.Font = SelectedFont.Name;
     }
@@ -179,8 +175,6 @@ public partial class UserSettings : Window
     [RelayCommand]
     private void Save()
     {
-        if (Preferences.UseCache != Settings.Default.BinaryCacheOptionValue)
-            MessageBox.Show(this, "Restart Dependencies to apply the new binary caching preference.");
         Preferences.Save();
         Close();
     }

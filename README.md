@@ -28,6 +28,15 @@ You can also install this program via winget
 winget install -e --id lucasg.Dependencies
 ```
 
+## Analyzing files
+
+Each GUI tab keeps parsed module information in memory and releases the files after reading them.
+You can rebuild a DLL while the tab is open. Press F5 to read the updated files.
+The CLI also keeps data in memory for one run and accepts the legacy `-cache` switch for compatibility.
+
+Press F10 to toggle between the original symbols and names decoded by LLVM.
+Import matching always uses the original names and ordinals.
+
 ## GUI dependency tree build options
 * `ChildOnly` (default): only process PE child imports and nothing beyond.
 * `RecursiveOnlyOnDirectImports`: do not process delay load DLLs.

@@ -2,28 +2,27 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using Dependencies.ClrPh;
 using Microsoft.Win32;
 using Mono.Cecil;
 
 namespace Dependencies;
 
 // One analysis per refresh. Workers share search settings, but each owns its Cecil resolver.
-internal sealed class DependencyAnalysis(BinaryCache cache, PE root, List<string> customFolders, string workingDirectory)
+internal sealed class DependencyAnalysis(BinaryCache cache, PeSnapshot root, List<string> customFolders, string workingDirectory)
 {
-    private readonly ManagedAssemblySearch managed = new(root.Filepath);
+    private readonly ManagedAssemblySearch managed = new(root);
     private readonly ModuleResolver resolver = new(cache, root, customFolders, workingDirectory);
 
     public bool HasManifestError => resolver.Manifest.HasError;
 
     public ModuleData ResolveImport(string name, bool delayLoad, string importerPath)
     {
-        using var result = resolver.ResolveImport(name, !delayLoad, importerPath);
+        var result = resolver.ResolveImport(name, !delayLoad, importerPath);
         return result.Strategy == ModuleSearchStrategy.ApiSetWithoutHost ? null :
             new ModuleData(name, result.Module, result.Strategy, delayLoad ? ModuleFlag.DelayLoad : 0, importerPath);
     }
 
-    public void CollectDependencies(ModuleData image, Dictionary<string, ModuleData> modules)
+    public void CollectDependencies(PeSnapshot image, Dictionary<string, ModuleData> modules)
     {
         // A DLL can have several descriptors with different casing and distinct symbols.
         foreach (var group in image.Imports.GroupBy(dll => dll.Name, StringComparer.OrdinalIgnoreCase))
@@ -44,7 +43,7 @@ internal sealed class DependencyAnalysis(BinaryCache cache, PE root, List<string
             AddAppInitDlls(modules);
 
         if (image.IsClr)
-            AddClrImports(modules, image.Filepath);
+            AddClrImports(modules, image);
     }
 
     private void AddAppInitDlls(Dictionary<string, ModuleData> modules)
@@ -65,61 +64,54 @@ internal sealed class DependencyAnalysis(BinaryCache cache, PE root, List<string
             if (modules.ContainsKey(name))
                 continue;
 
-            using var result = resolver.ResolveImport(name);
+            var result = resolver.ResolveImport(name);
             if (result.Strategy != ModuleSearchStrategy.ApiSetWithoutHost)
                 modules.Add(name, new ModuleData(name, result.Module, ModuleSearchStrategy.AppInitDLL));
         }
     }
 
-    private void AddClrImports(Dictionary<string, ModuleData> modules, string importerPath)
+    private void AddClrImports(Dictionary<string, ModuleData> modules, PeSnapshot image)
     {
-        using var stream = File.OpenRead(importerPath);
-        var main = ModuleDefinition.ReadModule(stream);
-        using var owner = (IDisposable)main.Assembly ?? main;
         using var assemblies = managed.CreateResolver();
-        foreach (var module in main.Assembly?.Modules ?? [main])
+        foreach (var reference in image.AssemblyReferences)
         {
-            foreach (var reference in module.AssemblyReferences)
+            AssemblyDefinition definition;
+            try
             {
-                AssemblyDefinition definition;
-                try
-                {
-                    definition = assemblies.Resolve(reference);
-                }
-                catch (AssemblyResolutionException)
-                {
-                    string missing = Path.GetFileName(reference.Name);
-                    if (!modules.ContainsKey(missing))
-                        modules.Add(missing, new ModuleData(missing, null, ModuleSearchStrategy.ClrAssembly, ModuleFlag.ClrReference));
-                    continue;
-                }
-
-                foreach (var part in definition.Modules)
-                {
-                    string path = FindPe.GetClrAssemblyPath(resolver.Processor, part.FileName);
-                    string name = Path.GetFileName(path);
-                    if (modules.ContainsKey(name))
-                        continue;
-
-                    using var result = resolver.ResolvePath(path);
-                    modules.Add(name, new ModuleData(name, result.Module, ModuleSearchStrategy.ClrAssembly, ModuleFlag.ClrReference));
-                }
+                definition = assemblies.Resolve(reference);
+            }
+            catch (AssemblyResolutionException)
+            {
+                string missing = Path.GetFileName(reference.Name);
+                if (!modules.ContainsKey(missing))
+                    modules.Add(missing, new ModuleData(missing, null, ModuleSearchStrategy.ClrAssembly, ModuleFlag.ClrReference));
+                continue;
             }
 
-            foreach (var reference in module.ModuleReferences)
+            foreach (var part in definition.Modules)
             {
-                string name = reference.Name;
-                if (modules.ContainsKey(name) || !FindPe.IsExternalModuleReference(main.Assembly?.Name.Name, name))
+                string path = FindPe.GetClrAssemblyPath(resolver.Processor, part.FileName);
+                string name = Path.GetFileName(path);
+                if (modules.ContainsKey(name))
                     continue;
 
-                using var result = resolver.ResolveImport(name, importerPath: importerPath, isManaged: true);
-                if (result.Strategy == ModuleSearchStrategy.ApiSetWithoutHost)
-                    continue;
-
-                var strategy = result.Strategy == ModuleSearchStrategy.ApiSetSchema
-                    ? result.Strategy : ModuleSearchStrategy.ClrAssembly;
-                modules.Add(name, new ModuleData(name, result.Module, strategy, ModuleFlag.ClrReference, importerPath));
+                modules.Add(name, new ModuleData(name, resolver.ResolvePath(path), ModuleSearchStrategy.ClrAssembly, ModuleFlag.ClrReference));
             }
+        }
+
+        foreach (var reference in image.ExternalModules)
+        {
+            string name = reference.Name;
+            if (modules.ContainsKey(name))
+                continue;
+
+            var result = resolver.ResolveImport(name, importerPath: image.Filepath, isManaged: true);
+            if (result.Strategy == ModuleSearchStrategy.ApiSetWithoutHost)
+                continue;
+
+            var strategy = result.Strategy == ModuleSearchStrategy.ApiSetSchema
+                ? result.Strategy : ModuleSearchStrategy.ClrAssembly;
+            modules.Add(name, new ModuleData(name, result.Module, strategy, ModuleFlag.ClrReference, image.Filepath));
         }
     }
 }

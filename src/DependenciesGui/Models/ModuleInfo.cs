@@ -16,15 +16,11 @@ namespace Dependencies;
 // Only managed data crosses from the analysis worker to the UI. No PE mapping is retained.
 internal sealed class ModuleData
 {
-    public ModuleData(string name, PE image, ModuleSearchStrategy location, ModuleFlag flags = 0, string importerPath = null)
+    public ModuleData(string name, PeSnapshot image, ModuleSearchStrategy location, ModuleFlag flags = 0, string importerPath = null)
     {
         Name = name;
         Location = image == null ? ModuleSearchStrategy.NOT_FOUND : location;
-        Filepath = image?.Filepath;
-        Properties = image?.Properties;
-        Imports = image?.GetImports() ?? [];
-        Exports = image?.GetExports() ?? [];
-        IsClr = image?.IsClrDll() == true;
+        Image = image;
         Flags = image == null ? flags | ModuleFlag.NotFound : flags;
 
         // Show the host even when its DLL could not be found.
@@ -41,11 +37,12 @@ internal sealed class ModuleData
 
     public string Name { get; }
     public string Host { get; }
-    public string Filepath { get; }
-    public PeProperties Properties { get; }
-    public List<PeImportDll> Imports { get; }
-    public List<PeExport> Exports { get; }
-    public bool IsClr { get; }
+    public PeSnapshot Image { get; }
+    public string Filepath => Image?.Filepath;
+    public PeProperties Properties => Image?.Properties;
+    public IReadOnlyList<PeImportDll> Imports => Image?.Imports ?? [];
+    public IReadOnlyList<PeExport> Exports => Image?.Exports ?? [];
+    public bool IsClr => Image?.IsClr == true;
     public ModuleSearchStrategy Location { get; }
     public ModuleFlag Flags { get; set; }
 }

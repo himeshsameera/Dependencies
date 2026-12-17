@@ -10,16 +10,9 @@ namespace Dependencies;
 
 public partial class App : Application
 {
-    internal static BinaryCache Cache { get; private set; }
-    internal static PhSymbolProvider Symbols { get; private set; }
-
     private void App_Startup(object sender, StartupEventArgs e)
     {
         Phlib.InitializePhLib();
-        Cache = BinaryCache.Create(Settings.Default.BinaryCacheOptionValue);
-        if (Cache is BinaryCacheImpl diskCache)
-            diskCache.PreloadKnownDlls();
-        Symbols = new PhSymbolProvider();
         SetDropDownMenuToBeRightAligned();
 
         var window = new MainWindow { IsMaster = true };
@@ -30,8 +23,6 @@ public partial class App : Application
 
     private void App_Exit(object sender, ExitEventArgs e)
     {
-        Symbols?.Dispose();
-        Cache?.Dispose();
         Settings.Default.Save();
     }
 

@@ -50,7 +50,11 @@
     <ClCompile Include="$(ThirdPartySourcesDir)\processhacker\phlib\cpysave.c">
       <Filter>Src</Filter>
     </ClCompile>
-    <ClCompile Include="$(ThirdPartySourcesDir)\demumble\third_party\libcxxabi\cxa_demangle.cpp">
+    <ClInclude Include="include\llvm\Config\llvm-config.h" />
+    <ClCompile Include="$(ThirdPartySourcesDir)\llvm-project\llvm\lib\Demangle\Demangle.cpp">
+      <Filter>Src</Filter>
+    </ClCompile>
+    <ClCompile Include="$(ThirdPartySourcesDir)\llvm-project\llvm\lib\Demangle\DLangDemangle.cpp">
       <Filter>Src</Filter>
     </ClCompile>
     <ClCompile Include="$(ThirdPartySourcesDir)\processhacker\phlib\data.c">
@@ -104,7 +108,7 @@
     <ClCompile Include="$(ThirdPartySourcesDir)\processhacker\phlib\icotobmp.c">
       <Filter>Src</Filter>
     </ClCompile>
-    <ClCompile Include="$(ThirdPartySourcesDir)\llvm-demangle\lib\Demangle\ItaniumDemangle.cpp">
+    <ClCompile Include="$(ThirdPartySourcesDir)\llvm-project\llvm\lib\Demangle\ItaniumDemangle.cpp">
       <Filter>Src</Filter>
     </ClCompile>
     <ClCompile Include="$(ThirdPartySourcesDir)\processhacker\phlib\json.c">
@@ -152,10 +156,13 @@
     <ClCompile Include="$(ThirdPartySourcesDir)\processhacker\phlib\md5.c">
       <Filter>Src</Filter>
     </ClCompile>
-    <ClCompile Include="$(ThirdPartySourcesDir)\llvm-demangle\lib\Demangle\MicrosoftDemangle.cpp">
+    <ClCompile Include="$(ThirdPartySourcesDir)\llvm-project\llvm\lib\Demangle\MicrosoftDemangle.cpp">
       <Filter>Src</Filter>
     </ClCompile>
-    <ClCompile Include="$(ThirdPartySourcesDir)\llvm-demangle\lib\Demangle\MicrosoftDemangleNodes.cpp">
+    <ClCompile Include="$(ThirdPartySourcesDir)\llvm-project\llvm\lib\Demangle\MicrosoftDemangleNodes.cpp">
+      <Filter>Src</Filter>
+    </ClCompile>
+    <ClCompile Include="$(ThirdPartySourcesDir)\llvm-project\llvm\lib\Demangle\RustDemangle.cpp">
       <Filter>Src</Filter>
     </ClCompile>
     <ClCompile Include="$(ThirdPartySourcesDir)\processhacker\phlib\mxml\mxml-attr.c">
@@ -219,9 +226,6 @@
       <Filter>Src</Filter>
     </ClCompile>
     <ClCompile Include="$(ThirdPartySourcesDir)\processhacker\phlib\svcsup.c">
-      <Filter>Src</Filter>
-    </ClCompile>
-    <ClCompile Include="$(ThirdPartySourcesDir)\processhacker\phlib\symprv.c">
       <Filter>Src</Filter>
     </ClCompile>
     <ClCompile Include="$(ThirdPartySourcesDir)\processhacker\phlib\sync.c">

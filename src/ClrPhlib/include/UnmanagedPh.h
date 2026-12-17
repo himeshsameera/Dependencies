@@ -8,7 +8,7 @@
 class UnmanagedPE final
 {
 public:
-    explicit UnmanagedPE(const wchar_t* path);
+    explicit UnmanagedPE(HANDLE file);
     ~UnmanagedPE();
     UnmanagedPE(const UnmanagedPE&) = delete;
     UnmanagedPE& operator=(const UnmanagedPE&) = delete;

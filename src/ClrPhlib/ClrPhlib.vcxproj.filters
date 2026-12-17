@@ -33,9 +33,6 @@
     <ClInclude Include="include\ApiSet.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="include\ClrPhSymbolProvider.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="ClrPhlib.cpp">
@@ -56,7 +53,7 @@
     <ClCompile Include="src\managed\Phlib.cpp">
       <Filter>Source Files\Managed</Filter>
     </ClCompile>
-    <ClCompile Include="src\managed\PhSymbolProvider.cpp">
+    <ClCompile Include="src\managed\SymbolDemangler.cpp">
       <Filter>Source Files\Managed</Filter>
     </ClCompile>
   </ItemGroup>

@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
-using Dependencies.ClrPh;
 using Microsoft.Win32;
 using Mono.Cecil;
 using Newtonsoft.Json;
@@ -16,12 +15,12 @@ public sealed class ManagedAssemblySearch
     private readonly string rootDirectory;
     private readonly Lazy<string[]> runtimeDirectories;
 
-    public ManagedAssemblySearch(string rootPath)
+    public ManagedAssemblySearch(PeSnapshot image)
     {
-        var root = new FileInfo(rootPath);
+        var root = new FileInfo(image.Filepath);
         rootDirectory = root.DirectoryName;
-        // Defer configuration and metadata reads to the first worker that needs CLR imports.
-        runtimeDirectories = new(() => GetRuntimeDirectories(root));
+        // Defer configuration reads to the first worker that needs CLR imports.
+        runtimeDirectories = new(() => GetRuntimeDirectories(root, image));
     }
 
     // Share the root's search paths across the tree. Each worker owns its Cecil cache.
@@ -122,7 +121,7 @@ public sealed class ManagedAssemblySearch
         }
     }
 
-    private static string[] GetRuntimeDirectories(FileInfo root)
+    private static string[] GetRuntimeDirectories(FileInfo root, PeSnapshot image)
     {
         string rootConfig = FindRuntimeConfig(root, out string install);
         if (rootConfig == null)
@@ -151,7 +150,7 @@ public sealed class ManagedAssemblySearch
                     if (!SharedFrameworks.Contains(name) || !requested.Add(name))
                         continue;
 
-                    install ??= GetDotNetRoot(GetAppProcessor(root.FullName, rootConfig));
+                    install ??= GetDotNetRoot(image.IsAnyCpu ? GetHostProcessor(root.FullName, rootConfig) : image.Processor);
                     string directory = GetFrameworkDirectory(install, name, framework, options);
                     if (directory == null)
                         continue;
@@ -175,43 +174,7 @@ public sealed class ManagedAssemblySearch
         return directories.ToArray();
     }
 
-    private static bool IsAnyCpu(ModuleDefinition module) =>
-        module.Architecture == TargetArchitecture.I386 && module.Attributes.HasFlag(ModuleAttributes.ILOnly) &&
-        (module.Attributes & (ModuleAttributes.Required32Bit | ModuleAttributes.Preferred32Bit)) == 0;
-
-    internal static bool IsAnyCpuNetmodule(PE candidate)
-    {
-        if (!candidate.IsWow64Dll() || !candidate.IsClrDll())
-            return false;
-
-        try
-        {
-            using var stream = File.OpenRead(candidate.Filepath);
-            using var module = ModuleDefinition.ReadModule(stream);
-            return module.Kind == ModuleKind.NetModule && IsAnyCpu(module);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or BadImageFormatException)
-        {
-            return false;
-        }
-    }
-
-    internal static string GetAppProcessor(string rootPath, string config, string frameworkProcessor = null)
-    {
-        using var stream = File.OpenRead(rootPath);
-        using var module = ModuleDefinition.ReadModule(stream);
-        return module.Architecture switch
-        {
-            TargetArchitecture.AMD64 => "amd64",
-            TargetArchitecture.ARM64 => "arm64",
-            TargetArchitecture.ARMv7 => "arm",
-            TargetArchitecture.I386 when IsAnyCpu(module) => frameworkProcessor ?? GetHostProcessor(rootPath, config),
-            TargetArchitecture.I386 => "x86",
-            _ => "unknown"
-        };
-    }
-
-    private static string GetHostProcessor(string rootPath, string config)
+    internal static string GetHostProcessor(string rootPath, string config)
     {
         // AnyCPU assemblies have an I386 header even when launched by a 64-bit apphost.
         string path = config == null
@@ -219,13 +182,8 @@ public sealed class ManagedAssemblySearch
             : config[..^RuntimeConfigSuffix.Length] + ".exe";
         if (Path.GetExtension(rootPath).Equals(".dll", StringComparison.OrdinalIgnoreCase) && File.Exists(path))
         {
-            using var host = new PE(path);
-            if (host.Load(verifyChecksum: false) && !host.IsClrDll())
-            {
-                string processor = host.GetProcessor();
-                if (processor != "unknown")
-                    return processor;
-            }
+            if (PeSnapshot.Read(path, PeReadOptions.Headers) is { IsClr: false, Processor: not "unknown" } host)
+                return host.Processor;
         }
 
         return RuntimeInformation.OSArchitecture == Architecture.X64
