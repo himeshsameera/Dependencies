@@ -15,6 +15,7 @@ public class DemanglerTests
     [TestCase("?_Execute_once@std@@YAHAEAUonce_flag@1@P6AHPEAX1PEAPEAX@Z1@Z", "int __cdecl std::_Execute_once(struct std::once_flag &, int (__cdecl *)(void *, void *, void **), void *)")]
     [TestCase("?swap@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@IEAAXAEAV12@@Z", "protected: void __cdecl std::basic_streambuf<wchar_t, struct std::char_traits<wchar_t>>::swap(class std::basic_streambuf<wchar_t, struct std::char_traits<wchar_t>> &)")]
     [TestCase("_Z3foov", "foo()")]
+    [TestCase("._Z3foov", ".foo()")]
     [TestCase("_RNvC3foo3bar", "foo::bar")]
     [TestCase("_Dmain", "D main")]
     public void DemanglesKnownSymbols(string decoratedName, string expectedName)
