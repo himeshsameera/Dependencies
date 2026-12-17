@@ -1,6 +1,10 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
 using NUnit.Framework;
 
 namespace Dependencies.Test;
@@ -9,6 +13,54 @@ namespace Dependencies.Test;
 [Apartment(ApartmentState.STA)]
 public class GuiTests
 {
+    private static ResourceDictionary LoadIcons() => (ResourceDictionary)Application.LoadComponent(
+        new Uri("/DependenciesGui;component/Icons.xaml", UriKind.Relative));
+
+    [Test]
+    public void WindowAndHeaderIconsLoadFromXaml()
+    {
+        var resources = LoadIcons();
+        foreach (string key in new[] { "ApplicationIcon", "TreeViewIcon", "SortAscendingIcon", "SortDescendingIcon" })
+            Assert.That(resources[key], Is.TypeOf<DrawingImage>(), key);
+    }
+
+    [Test]
+    public void MissingImportsKeepTheirSymbolIconAndChangeTheirStatus()
+    {
+        var template = (DataTemplate)LoadIcons()["IconWithStatus"];
+        (ImageSource Icon, ImageSource StatusIcon) Render(DisplayPeImport row)
+        {
+            var presenter = new ContentPresenter { ContentTemplate = template, Content = row };
+            presenter.Measure(new Size(32, 16));
+            return (((Image)template.FindName("Icon", presenter)).Source,
+                    ((Image)template.FindName("StatusIcon", presenter)).Source);
+        }
+
+        var image = PeSnapshot.Read(TestEnvironment.TestDataPath("DevicePairingFolder.dll"));
+        var imports = image.Imports.SelectMany(dll => dll.ImportList).ToList();
+        var symbols = new[]
+        {
+            imports.First(i => !i.ImportByOrdinal && !i.Name.StartsWith('?')),
+            imports.First(i => i.Name.StartsWith('?')),
+            imports.First(i => i.ImportByOrdinal)
+        };
+
+        var icons = new List<ImageSource>();
+        foreach (var symbol in symbols)
+        {
+            var found = Render(new DisplayPeImport(symbol, null, true));
+            var missing = Render(new DisplayPeImport(symbol, null, false));
+            Assert.That(found.Icon, Is.TypeOf<DrawingImage>());
+            Assert.That(found.Icon.IsFrozen, Is.True);
+            Assert.That(found.StatusIcon, Is.TypeOf<DrawingImage>());
+            Assert.That(missing.StatusIcon, Is.TypeOf<DrawingImage>());
+            Assert.That(missing.Icon, Is.SameAs(found.Icon));
+            Assert.That(missing.StatusIcon, Is.Not.SameAs(found.StatusIcon));
+            icons.Add(found.Icon);
+        }
+        Assert.That(icons, Is.Unique);
+    }
+
     [Test]
     public void DisplaysTheDemanglerWithoutChangingTheImportName()
     {

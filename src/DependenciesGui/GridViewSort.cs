@@ -7,6 +7,9 @@ namespace Wpf.Util;
 
 public sealed class GridViewSort(GridViewColumnHeader header, bool descending) : Adorner(header)
 {
+    private readonly ImageSource icon =
+        (ImageSource)header.FindResource(descending ? "SortDescendingIcon" : "SortAscendingIcon");
+
     public static readonly DependencyProperty PropertyNameProperty =
         DependencyProperty.RegisterAttached("PropertyName", typeof(string), typeof(GridViewSort));
 
@@ -16,16 +19,9 @@ public sealed class GridViewSort(GridViewColumnHeader header, bool descending) :
 
     protected override void OnRender(DrawingContext context)
     {
-        double x = AdornedElement.RenderSize.Width - 13;
-        double y = AdornedElement.RenderSize.Height / 2;
-        double offset = descending ? -2.5 : 2.5;
-        var triangle = new StreamGeometry();
-        using (var path = triangle.Open())
-        {
-            path.BeginFigure(new Point(x, y + offset), true, true);
-            path.LineTo(new Point(x + 10, y + offset), true, false);
-            path.LineTo(new Point(x + 5, y - offset), true, false);
-        }
-        context.DrawGeometry(Brushes.LightGray, new Pen(Brushes.Gray, 1), triangle);
+        var size = AdornedElement.RenderSize;
+        double x = size.Width - icon.Width - 3;
+        if (x >= 0)
+            context.DrawImage(icon, new Rect(x, (size.Height - icon.Height) / 2, icon.Width, icon.Height));
     }
 }

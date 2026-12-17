@@ -9,18 +9,11 @@ public sealed class DisplayPeExport : DisplaySymbol
         Ordinal = export.Ordinal;
         bool forwarded = !string.IsNullOrEmpty(export.ForwardedName);
         VirtualAddress = forwarded ? export.ForwardedName : $"0x{export.VirtualAddress:x8}";
-        Type = forwarded ? 1 : export.ExportByOrdinal ? 2 : export.Name.StartsWith("?") ? 3 : 0;
+        StatusIcon = forwarded ? IconKind.Forwarded : IconKind.Export;
+        if (forwarded)
+            Type = 1;
     }
 
-    public string IconUri => Type switch
-    {
-        1 => "Images/export_forward.png",
-        2 => "Images/export_ord.png",
-        3 => "Images/export_cpp.png",
-        _ => "Images/export_c.png"
-    };
-
-    public int Type { get; }
     public ushort Ordinal { get; }
     public string VirtualAddress { get; }
 

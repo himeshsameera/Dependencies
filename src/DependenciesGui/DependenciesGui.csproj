@@ -3,12 +3,13 @@
     <OutputType>WinExe</OutputType>
     <UseWPF>true</UseWPF>
     <RootNamespace>Dependencies</RootNamespace>
-    <ApplicationIcon>Dependencies.ico</ApplicationIcon>
+    <ApplicationIcon>Icons/Dependencies.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="Dragablz" Version="0.0.3.234" />
+    <PackageReference Include="SharpVectors.Wpf" Version="1.8.6" />
   </ItemGroup>
 
   <ItemGroup>
@@ -30,23 +31,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Resource Include="Images\Dependencies_48px.png" />
-    <Resource Include="Images\Question.png" />
-    <Resource Include="Images\Dependencies_32px-no-blur.png" />
-    <Resource Include="Images\Dependencies_48px-no-blur.png" />
-    <Resource Include="Images\export_c.png" />
-    <Resource Include="Images\export_cpp.png" />
-    <Resource Include="Images\export_forward.png" />
-    <Resource Include="Images\export_ord.png" />
-    <Resource Include="Images\import_cpp_found.png" />
-    <Resource Include="Images\import_cpp_not_found.png" />
-    <Resource Include="Images\import_c_found.png" />
-    <Resource Include="Images\import_c_not_found.png" />
-    <Resource Include="Images\import_ord_not_found.png" />
-    <Resource Include="Images\import_ord_found.png" />
-    <Resource Include="Images\InvalidOverlay.png" />
-    <Resource Include="Images\ReferenceOverlay.png" />
-    <Resource Include="Images\HourglassOverlay.png" />
-    <Resource Include="Dependencies.ico" />
+    <Resource Include="Icons/*.svg" />
   </ItemGroup>
 </Project>

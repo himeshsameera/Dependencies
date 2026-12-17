@@ -10,7 +10,7 @@
         xmlns:properties="clr-namespace:Dependencies.Properties"
         mc:Ignorable="d"
         Title="Dependencies"
-        Icon="Images/Dependencies_32px-no-blur.png"
+        Icon="{StaticResource ApplicationIcon}"
         HorizontalContentAlignment="Stretch"
         VerticalContentAlignment="Bottom"
         VerticalAlignment="Bottom"
@@ -195,7 +195,7 @@
         <ColumnDefinition Width="auto" />
       </Grid.ColumnDefinitions>
 
-      <Image Source="Images/Dependencies_48px-no-blur.png"
+      <Image Source="{StaticResource ApplicationIcon}"
              Height="48"
              Width="48"
              Grid.Column="0" />

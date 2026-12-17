@@ -32,27 +32,15 @@
 
   <local:DependencyCustomListView.View>
     <GridView AllowsColumnReorder="true">
-      <GridViewColumn Width="40"
+      <GridViewColumn Width="46"
                       Header="PI"
+                      CellTemplate="{StaticResource IconWithStatus}"
                       util:GridViewSort.PropertyName="Type">
         <GridViewColumn.HeaderContainerStyle>
-          <Style TargetType="{x:Type GridViewColumnHeader}">
-            <Setter Property="Control.ToolTip"
-                    Value="Selected's module imports" />
-            <Setter Property="HorizontalContentAlignment"
-                    Value="Left"></Setter>
-            <Setter Property="Padding"
-                    Value="5,0,0,0"></Setter>
+          <Style TargetType="{x:Type GridViewColumnHeader}" BasedOn="{StaticResource LeftAlignHeader}">
+            <Setter Property="ToolTip" Value="Selected module's imports" />
           </Style>
         </GridViewColumn.HeaderContainerStyle>
-
-        <GridViewColumn.CellTemplate>
-          <DataTemplate>
-            <Image Width="30"
-                   Height="14"
-                   Source="{Binding IconUri}" />
-          </DataTemplate>
-        </GridViewColumn.CellTemplate>
       </GridViewColumn>
       <GridViewColumn Header="Ordinal"
                       Width="140"

@@ -74,7 +74,7 @@ public partial class DependencyCustomListView : ListView
         ClearSort();
         Items.SortDescriptions.Add(new SortDescription(property,
             descending ? ListSortDirection.Descending : ListSortDirection.Ascending));
-        sortGlyph = new GridViewSort(header, descending);
+        sortGlyph = new GridViewSort(header, descending) { IsHitTestVisible = false };
         AdornerLayer.GetAdornerLayer(header)?.Add(sortGlyph);
     }
 

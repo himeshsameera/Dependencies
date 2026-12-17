@@ -21,7 +21,11 @@
     <ContextMenu x:Key="ItemContextMenu" DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
       <MenuItem Header="Highlight Matching Module In Tree"
                 Command="{Binding PlacementTarget.Tag.DataContext.FindModuleInTreeCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
-                CommandParameter="{Binding}" InputGestureText="Ctrl+M" />
+                CommandParameter="{Binding}" InputGestureText="Ctrl+M">
+        <MenuItem.Icon>
+          <Image Source="{StaticResource TreeViewIcon}" />
+        </MenuItem.Icon>
+      </MenuItem>
       <Separator />
       <MenuItem HeaderStringFormat="Copy {0}" Header="{Binding ModuleName}"
                 Command="{Binding PlacementTarget.Tag.CopySelectedCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
@@ -51,36 +55,15 @@
     <GridView AllowsColumnReorder="true">
       <GridViewColumn Header=""
                       Width="50"
-                      util:GridViewSort.PropertyName="Type">
-        <GridViewColumn.CellTemplate>
-          <DataTemplate>
-            <Grid Margin="0,2">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="24" />
-                <ColumnDefinition Width="3" />
-              </Grid.ColumnDefinitions>
-
-              <Image Grid.Column="0"
-                     Width="16"
-                     Height="16"
-                     Margin="0,0,0,0"
-                     Source="{Binding Icon}"></Image>
-              <Image Grid.Column="0"
-                     Width="16"
-                     Height="16"
-                     Margin="4,0,0,0"
-                     Source="{Binding Overlay}"></Image>
-            </Grid>
-          </DataTemplate>
-        </GridViewColumn.CellTemplate>
-      </GridViewColumn>
+                      CellTemplate="{StaticResource IconWithStatus}"
+                      util:GridViewSort.PropertyName="Type" />
       <GridViewColumn Header="Module"
                       Width="300"
                       DisplayMemberBinding="{Binding ModuleName, TargetNullValue='N/A'}"
                       util:GridViewSort.PropertyName="ModuleName"
                       HeaderContainerStyle="{StaticResource LeftAlignHeader}" />
       <GridViewColumn Header="Machine"
-                      Width="60"
+                      Width="76"
                       DisplayMemberBinding="{Binding Cpu, TargetNullValue='N/A'}"
                       util:GridViewSort.PropertyName="Cpu"
                       HeaderContainerStyle="{StaticResource LeftAlignHeader}" />
@@ -115,7 +98,7 @@
                       util:GridViewSort.PropertyName="Subsystem"
                       HeaderContainerStyle="{StaticResource LeftAlignHeader}" />
       <GridViewColumn Header="Subsystem Ver."
-                      Width="100"
+                      Width="116"
                       DisplayMemberBinding="{Binding SubsystemVersion, TargetNullValue='N/A'}"
                       util:GridViewSort.PropertyName="SubsystemVersion"
                       HeaderContainerStyle="{StaticResource LeftAlignHeader}" />

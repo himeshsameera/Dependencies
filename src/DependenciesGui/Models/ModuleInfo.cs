@@ -5,7 +5,6 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
-using System.Windows.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Dependencies.ClrPh;
@@ -51,6 +50,7 @@ public sealed partial class DisplayModuleInfo : ObservableObject, IFilterable
 {
     internal ModuleData Data { get; }
     private PeProperties Image => Data.Properties;
+    private PeTypes? ImageType => (PeTypes?)Image?.Characteristics & (PeTypes.Dll | PeTypes.Executable);
 
     internal DisplayModuleInfo(ModuleData data)
     {
@@ -62,19 +62,27 @@ public sealed partial class DisplayModuleInfo : ObservableObject, IFilterable
     private void FullPathChanged(object sender, PropertyChangedEventArgs e) => OnPropertyChanged(nameof(ModuleName));
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(Status), nameof(Overlay), nameof(HasErrors))]
+    [NotifyPropertyChangedFor(nameof(Status), nameof(StatusIcon), nameof(HasErrors))]
     private ModuleFlag flags;
 
-    private BitmapSource icon;
-    public BitmapSource Icon => icon ??= ShellIcon.GetSmallIcon(Filepath);
     public bool HasErrors => (Flags & (ModuleFlag.NotFound | ModuleFlag.MissingImports)) != 0;
 
-    public BitmapSource Overlay => Flags switch
+    public IconKind Icon => ImageType switch
     {
-        _ when (Flags & (ModuleFlag.NotFound | ModuleFlag.ApiSetExt)) == ModuleFlag.NotFound => ShellIcon.Invalid,
-        _ when Flags.HasFlag(ModuleFlag.DelayLoad) => ShellIcon.DelayLoad,
-        _ when (Flags & (ModuleFlag.MissingImports | ModuleFlag.SXSManifestError)) != 0 => ShellIcon.Invalid,
-        _ when Flags.HasFlag(ModuleFlag.ClrReference) => ShellIcon.ClrReference,
+        null => IconKind.Unknown,
+        _ when Filepath.EndsWith(".sys", StringComparison.OrdinalIgnoreCase) => IconKind.Driver,
+        _ when Data.IsClr => IconKind.Assembly,
+        PeTypes.Dll or (PeTypes.Dll | PeTypes.Executable) => IconKind.Dll,
+        PeTypes.Executable => IconKind.Executable,
+        _ => IconKind.Binary
+    };
+
+    public IconKind? StatusIcon => Flags switch
+    {
+        _ when (Flags & (ModuleFlag.NotFound | ModuleFlag.ApiSetExt)) == ModuleFlag.NotFound => IconKind.Invalid,
+        _ when Flags.HasFlag(ModuleFlag.DelayLoad) => IconKind.DelayLoad,
+        _ when (Flags & (ModuleFlag.MissingImports | ModuleFlag.SXSManifestError)) != 0 => IconKind.Invalid,
+        _ when Flags.HasFlag(ModuleFlag.ClrReference) => IconKind.ClrReference,
         _ => null
     };
 
@@ -103,7 +111,7 @@ public sealed partial class DisplayModuleInfo : ObservableObject, IFilterable
         _ => "Unknown"
     };
 
-    public string Type => ((PeTypes?)Image?.Characteristics & (PeTypes.Dll | PeTypes.Executable)) switch
+    public string Type => ImageType switch
     {
         null => null,
         PeTypes.Dll => "Dll",

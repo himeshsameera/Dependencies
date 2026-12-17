@@ -14,16 +14,14 @@ public sealed class DisplayPeImport : DisplaySymbol
     {
         this.import = import;
         this.modulePath = modulePath;
-        string kind = import.ImportByOrdinal ? "ord" : import.Name.StartsWith("?") ? "cpp" : "c";
-        IconUri = $"Images/import_{kind}_{(found ? "found" : "not_found")}.png";
-        Type = !found ? 1 : import.ImportByOrdinal ? 2 : kind == "cpp" ? 3 : 0;
+        StatusIcon = found ? IconKind.Found : IconKind.Missing;
+        if (!found)
+            Type = 1;
         PropertyChangedEventManager.AddHandler(Settings.Default, FullPathChanged, nameof(Settings.FullPath));
     }
 
     private void FullPathChanged(object sender, PropertyChangedEventArgs e) => OnPropertyChanged(nameof(ModuleName));
 
-    public string IconUri { get; }
-    public int Type { get; }
     public ushort? Hint => import.ImportByOrdinal ? null : import.Hint;
     public ushort? Ordinal => import.ImportByOrdinal ? import.Ordinal : null;
     public string ModuleName => Settings.Default.FullPath && modulePath != null ? modulePath : import.ModuleName;

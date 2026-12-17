@@ -14,6 +14,8 @@ public abstract partial class DisplaySymbol : ObservableObject, IFilterable
 
     protected DisplaySymbol(string name, ushort? ordinal)
     {
+        // Type 1 groups missing imports and forwarded exports without losing their symbol kind.
+        (Type, Icon) = ordinal.HasValue ? (2, IconKind.Ordinal) : name.StartsWith('?') ? (3, IconKind.Cpp) : (0, IconKind.C);
         decorated = ordinal.HasValue ? $"Ordinal_{ordinal}" : name;
         var result = ordinal.HasValue ? "" : SymbolDemangler.UndecorateName(name);
         undecorated = result.Length > 0 ? result : decorated;
@@ -23,6 +25,9 @@ public abstract partial class DisplaySymbol : ObservableObject, IFilterable
 
     private void UndecorateChanged(object sender, PropertyChangedEventArgs e) => OnPropertyChanged(nameof(Name));
 
+    public int Type { get; protected init; }
+    public IconKind Icon { get; }
+    public IconKind StatusIcon { get; protected init; }
     public string Name => Settings.Default.Undecorate ? undecorated : decorated;
     public string Demangler => undecorated == decorated ? "None" : "LLVM";
     public virtual string FilterName => Name;
