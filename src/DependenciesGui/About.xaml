@@ -10,11 +10,9 @@
     <TextBlock VerticalAlignment="Center">
       Dependencies v<Run Text="{Binding Version, Mode=OneWay}" />
       <LineBreak /><LineBreak />
-      Created by lucasg and maintained by himeshsameera.
+      Created by lucasg and maintained by himeshsameera and PolarGoose.
       <LineBreak />
-      <Hyperlink Command="{Binding ReportIssueCommand}">Report an issue on GitHub</Hyperlink>
-      <LineBreak /><LineBreak />
-      <Hyperlink Command="{Binding CheckUpdatesCommand}"><Run Text="{Binding UpdateText, Mode=OneWay}" /></Hyperlink>
+      <Hyperlink Command="{Binding OpenRepositoryCommand}"><Run Text="{Binding RepositoryUrl, Mode=OneWay}" /></Hyperlink>
     </TextBlock>
   </DockPanel>
 </Window>
