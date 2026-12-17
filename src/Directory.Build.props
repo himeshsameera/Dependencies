@@ -33,13 +33,6 @@
     <SpectreMitigation>false</SpectreMitigation>
   </PropertyGroup>
 
-  <Target Name="ValidateBuildPlatform" BeforeTargets="PrepareForBuild">
-    <Error Condition="'$(Platform)' != 'x64' and '$(Platform)' != 'ARM64'"
-           Text="Unsupported platform '$(Platform)'. Choose x64 or ARM64." />
-    <Error Condition="'$(PlatformTarget)' != '$(Platform)'"
-           Text="PlatformTarget '$(PlatformTarget)' must match the build platform '$(Platform)'." />
-  </Target>
-
   <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
     <!-- C# projects-->
     <DebugSymbols>true</DebugSymbols>

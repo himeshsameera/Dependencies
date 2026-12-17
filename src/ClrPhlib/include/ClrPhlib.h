@@ -1,156 +1,98 @@
-// ClrPhlib.h
-
 #pragma once
 
-#include "UnmanagedPh.h"
-#using <System.dll>
-
-using namespace System;
-using namespace Collections::Generic;
+#include "ApiSet.h"
+#include "PeReader.h"
+#include "SymbolDemangler.h"
+#include <phnative.h>
+#include <ntpsapi.h>
 
 namespace Dependencies::ClrPh {
-#pragma region ENUMS
+
+using namespace System;
+using namespace System::Collections::Generic;
+
 public enum class CLRPH_ARCH
 {
     x64 = 1,
     ARM64 = 3
 };
 
-#pragma endregion ENUMS
+inline BOOLEAN NTAPI AddKnownDll(PPH_STRINGREF name, PPH_STRINGREF type, PVOID context)
+{
+    static PH_STRINGREF section = { sizeof(L"Section") - sizeof(UNICODE_NULL), const_cast<PWSTR>(L"Section") };
+    if (PhCompareStringRef(&section, type, TRUE) == 0)
+    {
+        auto result = *static_cast<List<String^>^*>(context);
+        result->Add(gcnew String(name->Buffer, 0, static_cast<int>(name->Length / sizeof(WCHAR))));
+    }
+    return TRUE;
+}
 
-#pragma region TYPES
-// Keep the host list for schema dumps and retain the importer for resolution.
-public ref class ApiSetTarget : List<String^>
+public ref class Phlib
 {
 public:
-    String^ GetHost(String^ importer);
-
-internal:
-    void AddMapping(String^ importer, String^ host);
-
-private:
-    Dictionary<String^, String^>^ const hosts = gcnew Dictionary<String^, String^>(StringComparer::OrdinalIgnoreCase);
-};
-
-public ref class ApiSetSchema abstract
-{
-public:
-    virtual List<KeyValuePair<String^, ApiSetTarget^>>^ GetAll() = 0;
-    virtual ApiSetTarget^ Lookup(String^ name) = 0;
-};
-#pragma endregion TYPES
-
-public ref class Phlib {
-public:
-
     // Architecture of the running analyzer.
-    static CLRPH_ARCH GetClrPhArch();
+    static CLRPH_ARCH GetClrPhArch()
+    {
+#if defined(_M_ARM64)
+        return CLRPH_ARCH::ARM64;
+#elif defined(_M_X64)
+        return CLRPH_ARCH::x64;
+#else
+#error ClrPhlib requires x64 or ARM64.
+#endif
+    }
 
-    // Initialize Process Hacker's phlib internal data
-    // Must be called before any other API (kinda like OleInitialize).
-    static bool InitializePhLib();
+    // Initialize phlib before calling any other API.
+    static bool InitializePhLib()
+    {
+        if (KnownDll64List != nullptr)
+            return true;
+        if (!NT_SUCCESS(PhInitializePhLib()))
+            return false;
 
-    // Return the list of known DLLs for this system
-    static List<String^>^ GetKnownDlls(_In_ bool Wow64Dlls);
+        KnownDll32List = BuildKnownDllList(L"\\KnownDlls32");
+        KnownDll64List = BuildKnownDllList(L"\\KnownDlls");
+        return true;
+    }
 
-    static ApiSetSchema^ GetApiSetSchema();
+    static List<String^>^ GetKnownDlls(_In_ bool Wow64Dlls)
+    {
+        return Wow64Dlls ? KnownDll32List : KnownDll64List;
+    }
+
+    static ApiSetSchema^ GetApiSetSchema()
+    {
+        PROCESS_BASIC_INFORMATION process{};
+        if (!NT_SUCCESS(NtQueryInformationProcess(GetCurrentProcess(), ProcessBasicInformation,
+            &process, sizeof(process), nullptr)))
+            return gcnew EmptyApiSetSchema();
+
+        const auto* map = reinterpret_cast<const DEPENDENCIES_API_SET_NAMESPACE*>(process.PebBaseAddress->ApiSetMap);
+        return ApiSetSchemaParser::Parse(map);
+    }
 
 private:
+    static List<String^>^ BuildKnownDllList(const wchar_t* directory)
+    {
+        auto result = gcnew List<String^>();
+        UNICODE_STRING name;
+        RtlInitUnicodeString(&name, directory);
+        OBJECT_ATTRIBUTES attributes;
+        InitializeObjectAttributes(&attributes, &name, 0, nullptr, nullptr);
+
+        HANDLE handle;
+        if (NT_SUCCESS(NtOpenDirectoryObject(&handle, DIRECTORY_QUERY, &attributes)))
+        {
+            PhEnumDirectoryObjects(handle, AddKnownDll, &result);
+            NtClose(handle);
+            result->Sort();
+        }
+        return result;
+    }
+
     static List<String^>^ KnownDll64List;
     static List<String^>^ KnownDll32List;
 };
 
-public ref struct PeImport {
-    initonly UInt16 Hint;
-    initonly UInt16 Ordinal;
-    initonly String^ Name;
-    initonly String^ ModuleName;
-    initonly Boolean ImportByOrdinal;
-    initonly Boolean DelayImport;
-
-internal:
-    PeImport(const PH_MAPPED_IMAGE_IMPORT_ENTRY& entry, String^ moduleName, bool delayImport);
-};
-
-public ref struct PeImportDll {
-public:
-    initonly Int64 Flags;
-    initonly String^ Name;
-    initonly Int64 NumberOfEntries;
-    initonly IReadOnlyList<PeImport^>^ ImportList;
-
-    bool IsDelayLoad();
-
-internal:
-    PeImportDll(PH_MAPPED_IMAGE_IMPORTS* imports, ULONG index, bool includeSymbols);
-
-private:
-    static initonly IReadOnlyList<PeImport^>^ EmptyImports = Array::AsReadOnly(Array::Empty<PeImport^>());
-};
-
-public ref struct PeExport {
-    initonly UInt16 Ordinal;
-    initonly String^ Name;
-    initonly Boolean ExportByOrdinal;
-    initonly Int64 VirtualAddress;
-    initonly String^ ForwardedName;
-
-internal:
-    static PeExport^ FromMapimg(PH_MAPPED_IMAGE_EXPORTS* exports, ULONG index);
-
-private:
-    PeExport(const PH_MAPPED_IMAGE_EXPORT_ENTRY& entry, const PH_MAPPED_IMAGE_EXPORT_FUNCTION& function);
-};
-
-public ref struct PeProperties {
-    initonly Int16 Machine;
-    initonly Int64 ImageBase;
-    initonly Int32 SizeOfImage;
-    initonly Int64 EntryPoint;
-    initonly Int32 Checksum;
-    initonly Boolean ChecksumVerified;
-    initonly Boolean CorrectChecksum;
-    initonly Int16 Subsystem;
-    initonly Tuple<Int16, Int16>^ SubsystemVersion;
-    initonly Int16 Characteristics;
-    initonly UInt64 FileSize;
-
-internal:
-    PeProperties(PH_MAPPED_IMAGE& image, bool verifyChecksum);
-};
-
-// Short-lived reader. Only the managed values returned by it may outlive the mapping.
-public ref class PeReader sealed
-{
-public:
-    PeReader(IO::FileStream^ file, bool verifyChecksum);
-    ~PeReader();
-
-    // Check for a CLR header.
-    bool IsClrDll();
-
-    // Architecture of the input image.
-    String^ GetProcessor();
-
-    // Return the ApiSetSchema
-    ApiSetSchema^ GetApiSetSchema();
-
-    // Return the list of functions exported by the PE
-    List<PeExport ^>^ GetExports();
-
-    // Return the list of functions imported by the PE, bundled by Dll name
-    List<PeImportDll ^>^ GetImports(bool includeSymbols);
-
-    // Retrieve the manifest embedded within the PE
-    // Return an empty string if there is none.
-    String^ GetManifest();
-
-    // PE properties parsed from the NT header
-    initonly PeProperties^ Properties;
-
-private:
-    !PeReader();
-    UnmanagedPE * m_Impl;
-};
-
-}
+} // namespace Dependencies::ClrPh

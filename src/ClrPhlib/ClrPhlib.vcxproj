@@ -51,23 +51,11 @@
   <ItemGroup>
     <ClInclude Include="include\ApiSet.h" />
     <ClInclude Include="include\ClrPhlib.h" />
-    <ClInclude Include="include\UnmanagedPh.h" />
-    <ClInclude Include="resource.h" />
+    <ClInclude Include="include\PeReader.h" />
+    <ClInclude Include="include\SymbolDemangler.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="ClrPhlib.cpp" />
-    <ClCompile Include="src\managed\PE.cpp" />
-    <ClCompile Include="src\managed\PeExport.cpp" />
-    <ClCompile Include="src\managed\PeImport.cpp" />
-    <ClCompile Include="src\managed\Phlib.cpp" />
-    <ClCompile Include="src\managed\SymbolDemangler.cpp" />
-    <ClCompile Include="src\unmanaged\UnmanagedPE.cpp" />
-  </ItemGroup>
-  <ItemGroup>
-    <ResourceCompile Include="app.rc" />
-  </ItemGroup>
-  <ItemGroup>
-    <Image Include="app.ico" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\ThirdPartyCode\ThirdPartyCode.vcxproj">
