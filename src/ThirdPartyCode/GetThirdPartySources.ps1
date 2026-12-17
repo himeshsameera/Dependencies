@@ -4,14 +4,16 @@ $ErrorActionPreference = 'Stop'
 
 function Get-ThirdPartySource([string] $Name, [string] $Url, [string] $Revision, [string] $Patch) {
   $path = Join-Path $Destination $Name
-  if (Test-Path -LiteralPath "$path/.git") {
-    return
+  if (-not (Test-Path -LiteralPath "$path/.git")) {
+    git clone -c advice.detachedHead=false --revision=$Revision --depth 1 --no-tags $Url $path
+    if ($LASTEXITCODE -ne 0) { throw "Cloning '$Name' failed with exit code $LASTEXITCODE" }
   }
 
-  git clone -c advice.detachedHead=false --revision=$Revision --depth 1 --no-tags $Url $path
-  if ($LASTEXITCODE -ne 0) { throw "Cloning '$Name' failed with exit code $LASTEXITCODE" }
-
   if ($Patch) {
+    # A cached checkout may predate the current patch.
+    git -C $path apply --check --reverse --quiet --ignore-whitespace "$PSScriptRoot/$Patch"
+    if ($LASTEXITCODE -eq 0) { return }
+
     git -C $path apply --ignore-whitespace --whitespace=nowarn "$PSScriptRoot/$Patch"
     if ($LASTEXITCODE -ne 0) { throw "Applying $Patch failed with exit code $LASTEXITCODE" }
   }

@@ -15,6 +15,8 @@ public readonly struct ModuleCacheKey(string name, string filepath) : IEquatable
         Comparer.Equals(Name, other.Name) && Comparer.Equals(Filepath, other.Filepath);
 
     public override bool Equals(object obj) => obj is ModuleCacheKey other && Equals(other);
+    public static bool operator ==(ModuleCacheKey left, ModuleCacheKey right) => left.Equals(right);
+    public static bool operator !=(ModuleCacheKey left, ModuleCacheKey right) => !left.Equals(right);
 
     // The CLI uses these strings as keys in its JSON module dictionary.
     public override string ToString() => $"({Name}, {Filepath})";

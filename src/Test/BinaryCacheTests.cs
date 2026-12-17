@@ -1,7 +1,6 @@
 using System;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using Mono.Cecil;
 using NUnit.Framework;
@@ -180,13 +179,35 @@ public class BinaryCacheTests
     public void ResolvesMscorlibForTheTargetArchitecture(string rootFile, string framework)
     {
         var root = cache.GetBinary(Path.Combine(TestContext.CurrentContext.TestDirectory, rootFile));
-        string runtime = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
-            "Microsoft.NET", framework, RuntimeEnvironment.GetSystemVersion());
+        string runtime = TestEnvironment.FrameworkDirectory(framework);
 
-        string mscorlib = FindPe.GetClrAssemblyPath(FindPe.GetTargetProcessor(root), typeof(object).Assembly.Location);
+        string source = Path.Combine(TestEnvironment.FrameworkDirectory("Framework64"), "mscorlib.dll");
+        string mscorlib = FindPe.GetClrAssemblyPath(FindPe.GetTargetProcessor(root), source);
         Assert.That(mscorlib, Is.EqualTo(Path.Combine(runtime, "mscorlib.dll")).IgnoreCase);
         string local = Path.Combine(directory, "mscorlib.dll");
         Assert.That(FindPe.GetClrAssemblyPath(FindPe.GetTargetProcessor(root), local), Is.EqualTo(local));
+        string coreLib = typeof(object).Assembly.Location;
+        Assert.That(FindPe.GetClrAssemblyPath(FindPe.GetTargetProcessor(root), coreLib), Is.EqualTo(coreLib));
+    }
+
+    [TestCase(TargetArchitecture.I386, "Framework")]
+    [TestCase(TargetArchitecture.AMD64, "Framework64")]
+    public void ResolvesFrameworkReferencesWithoutUsingTheAnalyzersRuntime(TargetArchitecture architecture, string framework)
+    {
+        string host = Path.Combine(directory, "Host.dll");
+        using var module = ModuleDefinition.CreateModule("Host.dll", ModuleKind.Dll);
+        module.Architecture = architecture;
+        module.AssemblyReferences.Add(new AssemblyNameReference("mscorlib", new Version(4, 0, 0, 0)));
+        module.AssemblyReferences.Add(new AssemblyNameReference("System", new Version(4, 0, 0, 0)));
+        module.Write(host);
+
+        var image = cache.GetBinary(host);
+        using var resolver = new ManagedAssemblySearch(image).CreateResolver();
+        foreach (var reference in image.AssemblyReferences)
+        {
+            string expected = Path.Combine(TestEnvironment.FrameworkDirectory(framework), reference.Name + ".dll");
+            Assert.That(resolver.Resolve(reference).MainModule.FileName, Is.EqualTo(expected).IgnoreCase);
+        }
     }
 
     [Test]
@@ -217,8 +238,8 @@ public class BinaryCacheTests
         module.Write(host);
 
         var root = cache.GetBinary(host);
-        string expected = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
-            "Microsoft.NET", "FrameworkArm64", RuntimeEnvironment.GetSystemVersion(), "mscorlib.dll");
-        Assert.That(FindPe.GetClrAssemblyPath(FindPe.GetTargetProcessor(root), typeof(object).Assembly.Location), Is.EqualTo(expected).IgnoreCase);
+        string expected = Path.Combine(TestEnvironment.FrameworkDirectory("FrameworkArm64"), "mscorlib.dll");
+        string source = Path.Combine(TestEnvironment.FrameworkDirectory("Framework64"), "mscorlib.dll");
+        Assert.That(FindPe.GetClrAssemblyPath(FindPe.GetTargetProcessor(root), source), Is.EqualTo(expected).IgnoreCase);
     }
 }

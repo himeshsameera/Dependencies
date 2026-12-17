@@ -56,6 +56,10 @@ public sealed class SxsEntry
             target = IOPath.Combine(target, name);
 
         string path = IOPath.GetFullPath(IOPath.Combine(folder, target));
+        // GetFullPath on modern .NET also accepts paths that Windows cannot open.
+        if (path.AsSpan(IOPath.GetPathRoot(path).Length).ContainsAny("<>:\"|?*"))
+            return UnresolvedPath;
+
         // Resolve System32 as the x86 target would see it under WOW64.
         if (string.Equals(processorArch, "x86", StringComparison.OrdinalIgnoreCase))
         {

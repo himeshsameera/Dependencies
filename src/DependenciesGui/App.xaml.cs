@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Windows;
@@ -42,13 +43,15 @@ public partial class App : Application
         };
     }
 
+    public static void OpenUrl(string url) => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+
     public static void AddToRecentDocuments(string filename)
     {
         var item = new JumpTask
         {
             Title = Path.GetFileName(filename),
             Description = filename,
-            ApplicationPath = Assembly.GetExecutingAssembly().Location,
+            ApplicationPath = Environment.ProcessPath,
             Arguments = $"\"{filename}\"",
             CustomCategory = "Tasks"
         };

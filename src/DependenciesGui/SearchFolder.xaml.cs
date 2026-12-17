@@ -7,8 +7,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using FolderBrowserDialog = System.Windows.Forms.FolderBrowserDialog;
-using DialogResult = System.Windows.Forms.DialogResult;
+using Microsoft.Win32;
 
 namespace Dependencies;
 
@@ -61,9 +60,9 @@ public sealed partial class SearchFolderViewModel : ObservableObject
     [RelayCommand]
     private void ChangeWorkingDirectory()
     {
-        using var dialog = new FolderBrowserDialog { SelectedPath = WorkingDirectory };
-        if (dialog.ShowDialog() == DialogResult.OK)
-            WorkingDirectory = dialog.SelectedPath;
+        var dialog = new OpenFolderDialog { InitialDirectory = WorkingDirectory };
+        if (dialog.ShowDialog() == true)
+            WorkingDirectory = dialog.FolderName;
     }
 
     [RelayCommand]
@@ -80,13 +79,13 @@ public sealed partial class SearchFolderViewModel : ObservableObject
     [RelayCommand]
     private void BrowseEntry()
     {
-        using var dialog = new FolderBrowserDialog { SelectedPath = SelectedFolder?.Folder ?? WorkingDirectory };
-        if (dialog.ShowDialog() != DialogResult.OK)
+        var dialog = new OpenFolderDialog { InitialDirectory = SelectedFolder?.Folder ?? WorkingDirectory };
+        if (dialog.ShowDialog() != true)
             return;
 
         if (SelectedFolder?.IsEditable != true)
             NewEntry();
-        SelectedFolder.Folder = dialog.SelectedPath;
+        SelectedFolder.Folder = dialog.FolderName;
         SelectedFolder.IsEditable = false;
     }
 

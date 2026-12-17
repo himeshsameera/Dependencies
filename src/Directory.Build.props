@@ -9,7 +9,7 @@
     <OutputPath>$(BuildFolder)$(Platform)\$(Configuration)\$(MSBuildProjectName)\</OutputPath>
     <ThirdPartySourcesDir>$(BuildFolder)ThirdPartySources</ThirdPartySourcesDir>
     <BaseIntermediateOutputPath>$(BuildFolder)obj\$(MSBuildProjectName)\$(Platform)\$(Configuration)\</BaseIntermediateOutputPath>
-    <OutDir>$(OutputPath)</OutDir>
+    <OutDir Condition="'$(MSBuildProjectExtension)' == '.vcxproj'">$(OutputPath)</OutDir>
     <IntDir>$(BaseIntermediateOutputPath)</IntDir>
 
     <!-- Assembly metadata -->
@@ -18,8 +18,7 @@
 
     <!-- C# projects -->
     <LangVersion>latest</LangVersion>
-    <TargetFramework>net481</TargetFramework>
-    <TargetFrameworkVersion>v4.8.1</TargetFrameworkVersion>
+    <TargetFramework Condition="'$(MSBuildProjectExtension)' == '.csproj'">net11.0-windows</TargetFramework>
     <Platforms>x64;ARM64</Platforms>
     <WarningLevel>9999</WarningLevel>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>

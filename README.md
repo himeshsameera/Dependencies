@@ -17,10 +17,9 @@ Since development stopped, many issues and unmerged pull requests have accumulat
 This fork aims to fix bugs and keep the tool working.
 
 ## How to install
-* Install [Visual C++  Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170#latest-supported-redistributable-version)
-* Download and extract the binaries from the [latest release](https://github.com/himeshsameera/Dependencies/releases)
-* Use`DependenciesGui.exe` to run the GUI
-* Use `Dependencies.exe` to use it from a console (run `Dependencies.exe -help` to get the usage information)
+* Download the x64 or ARM64 ZIP for your Windows PC from the [latest release](https://github.com/himeshsameera/Dependencies/releases).
+* Extract the entire archive. It includes the .NET 11 Desktop Runtime and the Visual C++ runtime.
+* Launch `DependenciesGui.exe` for the GUI or run `Dependencies.exe -help` in a console for CLI usage.
 
 ### Alternative: install via winget
 You can also install this program via winget
@@ -46,8 +45,10 @@ Import matching always uses the original names and ordinals.
 
 ### Prerequisites
 
-- Visual Studio 2026
-- .NET Framework 4.8.1 and build tools
+- Visual Studio 2026 with .NET desktop development, Desktop development with C++, the Windows SDK, and MSVC v145 build tools and C++/CLI support for x64 and ARM64
+- .NET 11 SDK
 - [Git](https://git-scm.com/) 2.49 or higher (required for `git clone --revision`)
 
-Open `Dependencies.slnx` using Visual Studio 2026, or run `./build.ps1` in PowerShell.
+Open `Dependencies.slnx` in Visual Studio 2026 for development. To build the releases, run `./build.ps1` in PowerShell.
+The script builds Debug and Release for both architectures and runs the tests for each supported by the host.
+It publishes the GUI and CLI together in two self-contained archives, `build/dependencies_v<version>_x64.zip` and `build/dependencies_v<version>_ARM64.zip`.

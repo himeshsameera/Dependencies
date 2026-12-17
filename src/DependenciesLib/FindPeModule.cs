@@ -1,7 +1,6 @@
 using System;
 using System.IO;
 using System.Collections.Generic;
-using System.Runtime.InteropServices;
 
 namespace Dependencies;
 
@@ -74,18 +73,19 @@ public static class FindPe
         _ => Environment.SystemDirectory
     };
 
-    private static string GetFrameworkDirectory(string processorArch)
+    internal static string GetFrameworkDirectory(string processorArch)
     {
         if (!FrameworkDirectories.TryGetValue(processorArch, out string framework))
             framework = FrameworkDirectories["x86"];
-        return Path.Combine(framework, RuntimeEnvironment.GetSystemVersion());
+        // All .NET Framework 4.x releases use this CLR directory, independent of the analyzer's runtime.
+        return Path.Combine(framework, "v4.0.30319");
     }
 
     public static string GetClrAssemblyPath(string processor, string assemblyPath)
     {
-        // Cecil resolves mscorlib against the analyzer's CLR. Use the target's runtime
-        // so its native imports (including clr.dll) match the rest of the tree.
-        if (string.Equals(assemblyPath, typeof(object).Assembly.Location, StringComparison.OrdinalIgnoreCase))
+        // A Framework mscorlib can come from the GAC or a different architecture's CLR.
+        if (assemblyPath.StartsWith(FrameworkRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
+            Path.GetFileName(assemblyPath).Equals("mscorlib.dll", StringComparison.OrdinalIgnoreCase))
             return Path.Combine(GetFrameworkDirectory(processor), "mscorlib.dll");
 
         return assemblyPath;

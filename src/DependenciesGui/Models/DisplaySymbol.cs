@@ -1,6 +1,5 @@
 using System;
 using System.ComponentModel;
-using System.Diagnostics;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Dependencies.ClrPh;
@@ -29,7 +28,7 @@ public abstract partial class DisplaySymbol : ObservableObject, IFilterable
     public virtual string FilterName => Name;
 
     [RelayCommand]
-    private void QueryApi() => Process.Start("https://learn.microsoft.com/search/?terms=" + Uri.EscapeDataString(Name));
+    private void QueryApi() => App.OpenUrl("https://learn.microsoft.com/search/?terms=" + Uri.EscapeDataString(Name));
 
     [RelayCommand]
     private void CopyName() => ClipboardHelper.CopyText(Name);

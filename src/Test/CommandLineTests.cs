@@ -2,7 +2,6 @@ using Mono.Cecil;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using System;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -434,7 +433,7 @@ public class CommandLineTests
     [Test]
     public void ListsMscorlibQCallOnlyInMetadata()
     {
-        string mscorlib = typeof(object).Assembly.Location;
+        string mscorlib = Path.Combine(FrameworkRuntimeDirectory("Framework64"), "mscorlib.dll");
         string clr = Path.Combine(Path.GetDirectoryName(mscorlib), "clr.dll");
 
         Assert.That(RunSuccessfully("-modulerefs", mscorlib), Does.Contain("-QCall"));
@@ -445,8 +444,7 @@ public class CommandLineTests
 
     private static string FrameworkRuntimeDirectory(string framework)
     {
-        string runtime = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
-            "Microsoft.NET", framework, RuntimeEnvironment.GetSystemVersion());
+        string runtime = TestEnvironment.FrameworkDirectory(framework);
         if (framework == "FrameworkArm64" && !Directory.Exists(runtime))
             Assert.Ignore("The ARM64 .NET Framework runtime is not installed.");
         return runtime;
@@ -461,8 +459,8 @@ public class CommandLineTests
         string host = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".dll");
         try
         {
-            // Follow the mscorlib that Cecil supplies to the GUI, even for an opposite-bitness host.
-            WriteModule(host, architecture, typeof(object).Assembly.Location);
+            // Resolve imports for the target even when given the opposite-bitness mscorlib.
+            WriteModule(host, architecture, Path.Combine(FrameworkRuntimeDirectory("Framework64"), "mscorlib.dll"));
 
             string output = RunSuccessfully("-modules", "-depth", "2", host);
             Assert.That(output, Does.Contain($"clr.dll : {expected}").IgnoreCase);
@@ -981,7 +979,7 @@ public class CommandLineTests
         string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Microsoft.NET");
         string assembly = Path.Combine(root, "assembly", gac, "PresentationCore",
             "v4.0_4.0.0.0__31bf3856ad364e35", "PresentationCore.dll");
-        string wpf = Path.Combine(root, framework, RuntimeEnvironment.GetSystemVersion(), "WPF");
+        string wpf = Path.Combine(FrameworkRuntimeDirectory(framework), "WPF");
 
         string output = RunSuccessfully("-modules", "-depth", "1", assembly);
         foreach (string helper in new[] { "PresentationNative_v0400.dll", "wpfgfx_v0400.dll" })
@@ -1000,8 +998,9 @@ public class CommandLineTests
             string host = Path.Combine(directory, "Host.dll");
             string local = Path.Combine(directory, "PerfCounter.dll");
             WriteModule(local, architecture);
-            // Follow the same AnyCPU System.dll that the GUI resolves for LibSxS.dll.
-            WriteModule(host, architecture, "perfcounter.dll", typeof(CounterSampleCalculator).Assembly.Location);
+            string system = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+                "Microsoft.NET", "assembly", "GAC_MSIL", "System", "v4.0_4.0.0.0__b77a5c561934e089", "System.dll");
+            WriteModule(host, architecture, "perfcounter.dll", system);
 
             string output = RunSuccessfully("-modules", "-depth", "2", host);
             Assert.That(output, Does.Contain($"[ApplicationDirectory] perfcounter.dll : {local}").IgnoreCase);

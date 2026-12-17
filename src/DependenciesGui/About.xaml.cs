@@ -1,6 +1,5 @@
 using System;
-using System.Diagnostics;
-using System.Net;
+using System.Net.Http;
 using System.Threading.Tasks;
 using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -12,6 +11,7 @@ namespace Dependencies;
 public partial class About : Window
 {
     private const string Repository = "https://github.com/himeshsameera/Dependencies";
+    private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false });
 
     public About()
     {
@@ -28,28 +28,26 @@ public partial class About : Window
     public string UpdateText => LatestRelease == null ? "Check for updates" : $"Latest release at {LatestRelease}";
 
     [RelayCommand]
-    private static void ReportIssue() => Process.Start(Repository + "/issues");
+    private static void ReportIssue() => App.OpenUrl(Repository + "/issues");
 
     [RelayCommand]
     private async Task CheckUpdatesAsync()
     {
         if (LatestRelease != null)
         {
-            Process.Start(LatestRelease.AbsoluteUri);
+            App.OpenUrl(LatestRelease.AbsoluteUri);
             return;
         }
 
         var releases = new Uri(Repository + "/releases/latest");
-        var request = WebRequest.CreateHttp(releases);
-        request.Method = "HEAD";
-        request.AllowAutoRedirect = false;
+        using var request = new HttpRequestMessage(HttpMethod.Head, releases);
         try
         {
-            using var response = (HttpWebResponse)await request.GetResponseAsync();
-            LatestRelease = Uri.TryCreate(releases, response.Headers[HttpResponseHeader.Location], out var link)
+            using var response = await Client.SendAsync(request);
+            LatestRelease = Uri.TryCreate(releases, response.Headers.Location, out var link)
                 && link.Scheme == releases.Scheme && link.Host == releases.Host ? link : releases;
         }
-        catch (WebException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
             // Keep the releases page available even when the version lookup fails.
             LatestRelease = releases;

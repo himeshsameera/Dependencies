@@ -143,7 +143,7 @@ public sealed partial class DisplayModuleInfo : ObservableObject, IFilterable
     private void OpenInExplorer() => Process.Start("explorer.exe", $"/select,\"{Filepath}\"");
 
     [RelayCommand(CanExecute = nameof(HasFile))]
-    private void OpenNewApp() => Process.Start(System.Windows.Forms.Application.ExecutablePath, $"\"{Filepath}\"");
+    private void OpenNewApp() => Process.Start(Environment.ProcessPath, $"\"{Filepath}\"");
 
     [RelayCommand(CanExecute = nameof(HasFile))]
     private void OpenPeviewer()

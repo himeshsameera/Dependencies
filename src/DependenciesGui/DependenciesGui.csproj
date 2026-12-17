@@ -2,7 +2,6 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <UseWPF>true</UseWPF>
-    <UseWindowsForms>true</UseWindowsForms>
     <RootNamespace>Dependencies</RootNamespace>
     <ApplicationIcon>Dependencies.ico</ApplicationIcon>
   </PropertyGroup>

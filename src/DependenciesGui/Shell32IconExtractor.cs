@@ -37,21 +37,24 @@ internal static class ShellIcon
         public string TypeName;
     }
 
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
-    private static extern IntPtr SHGetFileInfo(string path, uint attributes, out ShellFileInfo info, int size, uint flags);
+    private static class NativeMethods
+    {
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        internal static extern IntPtr SHGetFileInfo(string path, uint attributes, out ShellFileInfo info, int size, uint flags);
 
-    [DllImport("user32.dll")]
-    private static extern bool DestroyIcon(IntPtr icon);
+        [DllImport("user32.dll")]
+        internal static extern bool DestroyIcon(IntPtr icon);
+    }
 
     private sealed class IconHandle : SafeHandleZeroOrMinusOneIsInvalid
     {
         public IconHandle(IntPtr value) : base(ownsHandle: true) => SetHandle(value);
-        protected override bool ReleaseHandle() => DestroyIcon(handle);
+        protected override bool ReleaseHandle() => NativeMethods.DestroyIcon(handle);
     }
 
     public static BitmapSource GetSmallIcon(string path)
     {
-        if (!File.Exists(path) || SHGetFileInfo(path, 0, out var info, Marshal.SizeOf<ShellFileInfo>(),
+        if (!File.Exists(path) || NativeMethods.SHGetFileInfo(path, 0, out var info, Marshal.SizeOf<ShellFileInfo>(),
             SHGFI_ICON | SHGFI_SMALLICON) == IntPtr.Zero)
             return Unknown;
 

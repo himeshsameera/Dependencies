@@ -1,13 +1,18 @@
-diff --git a/src/LibSxS/Delta/DeltaInput.cs b/src/LibSxS/Delta/DeltaInput.cs
-index 9235f78..7622b10 100644
---- a/src/LibSxS/Delta/DeltaInput.cs
-+++ b/src/LibSxS/Delta/DeltaInput.cs
-@@ -6,7 +6,7 @@
-         {
-             get; set;
-         }
--        public IntPtr uSize
-+        public nint uSize
-         {
-             get; set;
-         }
+diff --git a/src/LibSxS/Delta/DeltaAPI.cs b/src/LibSxS/Delta/DeltaAPI.cs
+--- a/src/LibSxS/Delta/DeltaAPI.cs
++++ b/src/LibSxS/Delta/DeltaAPI.cs
+@@ -54,3 +54,3 @@
+             byte[] compTest = new byte[4];
+-            compressedManifest.Read(compTest, 0, 4);
++            compressedManifest.ReadExactly(compTest);
+             uint headerInt = BitConverter.ToUInt32(compTest, 0);
+@@ -126,3 +126,3 @@
+                 delta = new byte[patchSize];
+-                fStr.Read(delta, 0, patchSize);
++                fStr.ReadExactly(delta);
+             }
+@@ -197,3 +197,3 @@
+                 delta = new byte[patchSize];
+-                fStr.Read(delta, 0, patchSize);
++                fStr.ReadExactly(delta);
+             }

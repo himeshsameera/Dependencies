@@ -125,7 +125,14 @@ public sealed class ManagedAssemblySearch
     {
         string rootConfig = FindRuntimeConfig(root, out string install);
         if (rootConfig == null)
-            return [];
+        {
+            // Cecil on .NET would otherwise bind Framework references to the analyzer's facades.
+            if (!image.AssemblyReferences.Any(reference => reference.Name == "mscorlib"))
+                return [];
+
+            string runtime = FindPe.GetFrameworkDirectory(FindPe.GetTargetProcessor(image));
+            return [runtime, Path.Combine(runtime, "WPF"), Path.Combine(runtime, "Facades")];
+        }
 
         // Process explicit requests before inherited ones. Each shared framework can
         // declare further dependencies with its own roll-forward settings.
