@@ -134,6 +134,29 @@ PDEPENDENCIES_API_SET_NAMESPACE GetApiSetNamespace()
 }
 #endif
 
+void ApiSetTarget::AddMapping(String^ importer, String^ host)
+{
+    Add(host);
+    hosts[importer] = host;
+}
+
+String^ ApiSetTarget::GetHost(String^ importer)
+{
+    String^ host;
+    if (!String::IsNullOrEmpty(importer) && hosts->TryGetValue(importer, host))
+        return host;
+
+    return hosts->TryGetValue(String::Empty, host) ? host : String::Empty;
+}
+
+template<typename T>
+static void AddApiSetMapping(ApiSetTarget^ targets, ULONG_PTR base, const T& entry)
+{
+    auto importer = gcnew String(reinterpret_cast<PWCHAR>(base + entry.NameOffset), 0, entry.NameLength / sizeof(WCHAR));
+    auto host = gcnew String(reinterpret_cast<PWCHAR>(base + entry.ValueOffset), 0, entry.ValueLength / sizeof(WCHAR));
+    targets->AddMapping(importer, host);
+}
+
 struct ApiSetSchemaImpl
 {
     static ApiSetSchema^ ParseApiSetSchema(DEPENDENCIES_API_SET_NAMESPACE const * apiSetMap);
@@ -201,9 +224,7 @@ ApiSetSchema^ ApiSetSchemaImpl::GetApiSetSchemaV2(API_SET_NAMESPACE_V2 const * c
         auto const value_entry = reinterpret_cast<PAPI_SET_VALUE_ENTRY_V2>(base + it->DataOffset);
         for (auto it2 = value_entry->Redirections, eit2 = it2 + value_entry->NumberOfRedirections; it2 < eit2; ++it2)
         {
-            auto const value_buffer = reinterpret_cast<PWCHAR>(base + it2->ValueOffset);
-            auto const value = gcnew String(value_buffer, 0, it2->ValueLength / sizeof(WCHAR));
-            targets->Add(value);
+            AddApiSetMapping(targets, base, *it2);
         }
 
         // Retrieve api min-win contract name
@@ -229,9 +250,7 @@ ApiSetSchema^ ApiSetSchemaImpl::GetApiSetSchemaV4(API_SET_NAMESPACE_V4 const * c
         auto const value_entry = reinterpret_cast<PAPI_SET_VALUE_ENTRY_V4>(base + it->DataOffset);
         for (auto it2 = value_entry->Redirections, eit2 = it2 + value_entry->NumberOfRedirections; it2 < eit2; ++it2)
         {
-            auto const value_buffer = reinterpret_cast<PWCHAR>(base + it2->ValueOffset);
-            auto const value = gcnew String(value_buffer, 0, it2->ValueLength / sizeof(WCHAR));
-            targets->Add(value);
+            AddApiSetMapping(targets, base, *it2);
         }
 
         // Retrieve api min-win contract name
@@ -250,31 +269,19 @@ private ref class V6ApiSetSchema sealed : ApiSetSchema
 {
 public:
     List<KeyValuePair<String^, ApiSetTarget^>>^ const All = gcnew List<KeyValuePair<String^, ApiSetTarget^>>();
-    List<KeyValuePair<String^, ApiSetTarget^>>^ HashedAll = gcnew List<KeyValuePair<String^, ApiSetTarget^>>();
+    Dictionary<String^, ApiSetTarget^>^ const TargetsByHashName = gcnew Dictionary<String^, ApiSetTarget^>(StringComparer::OrdinalIgnoreCase);
 
     List<KeyValuePair<String^, ApiSetTarget^>>^ GetAll() override { return All; }
     ApiSetTarget^ Lookup(String^ name) override
     {
-        // Force lowercase name
-        name = name->ToLower();
+        // V6 hashes the contract up to, but excluding, the final revision.
+        // Different versions of a contract need not be in lexical order.
+        auto const revision = name->LastIndexOf(L'-');
+        if (revision < 0)
+            return nullptr;
 
-        // Note: The list is initially alphabetically sorted!!!
-        auto min = 0;
-        auto max = HashedAll->Count - 1;
-        while (min <= max)
-        {
-            auto const cur = (min + max) / 2;
-            auto pair = HashedAll[cur];
-
-            if (name->StartsWith(pair.Key, System::StringComparison::CurrentCultureIgnoreCase))
-                return pair.Value;
-
-            if (String::CompareOrdinal(name, pair.Key) < 0)
-                max = cur - 1;
-            else
-                min = cur + 1;
-        }
-        return nullptr;
+        ApiSetTarget^ targets;
+        return TargetsByHashName->TryGetValue(name->Substring(0, revision), targets) ? targets : nullptr;
     }
 };
 
@@ -288,10 +295,7 @@ ApiSetSchema^ ApiSetSchemaImpl::GetApiSetSchemaV6(API_SET_NAMESPACE_V6 const * c
         auto const targets = gcnew ApiSetTarget();
         for (auto it2 = static_cast<_API_SET_VALUE_ENTRY_V6*const>(reinterpret_cast<PAPI_SET_VALUE_ENTRY_V6>(base + it->ValueOffset)), eit2 = it2 + it->ValueCount; it2 < eit2; ++it2)
         {
-            // Retrieve DLLs name implementing the contract
-            auto const value_buffer = reinterpret_cast<PWCHAR>(base + it2->ValueOffset);
-            auto const value = gcnew String(value_buffer, 0, it2->ValueLength / sizeof(WCHAR));
-            targets->Add(value);
+            AddApiSetMapping(targets, base, *it2);
         }
 
         // Retrieve api min-win contract name
@@ -299,12 +303,8 @@ ApiSetSchema^ ApiSetSchemaImpl::GetApiSetSchemaV6(API_SET_NAMESPACE_V6 const * c
         auto const name = gcnew String(name_buffer, 0, it->NameLength / sizeof(WCHAR));
         auto const hash_name = gcnew String(name_buffer, 0, it->HashedLength / sizeof(WCHAR));
 
-        // force storing lowercase variant for comparison
-        auto const lower_name = name->ToLower();
-        auto const lower_hash_name = hash_name->ToLower();
-
-        schema->All->Add(KeyValuePair<String^, ApiSetTarget^>(lower_name, targets));
-        schema->HashedAll->Add(KeyValuePair<String^, ApiSetTarget^>(lower_hash_name, targets));
+        schema->All->Add(KeyValuePair<String^, ApiSetTarget^>(name->ToLowerInvariant(), targets));
+        schema->TargetsByHashName[hash_name] = targets;
     }
     return schema;
 }

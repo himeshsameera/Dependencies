@@ -55,19 +55,20 @@ public partial class DependencyImportList : DependencyCustomListView
         }
     }
 
-    public void SetRootImports(List<PeImportDll> Imports, PhSymbolProvider SymPrv, DependencyWindow Dependencies)
+    public void SetRootImports(DisplayModuleInfo moduleInfo, PhSymbolProvider SymPrv, DependencyWindow Dependencies)
     {
         this.Items.Clear();
 
-        foreach (PeImportDll DllImport in Imports)
+        foreach (PeImportDll DllImport in moduleInfo.Imports)
         {
+            var (strategy, module) = Dependencies.LoadImport(DllImport.Name, moduleInfo, DllImport.IsDelayLoad());
+            if (strategy == ModuleSearchStrategy.ApiSetWithoutHost)
+                continue;
 
-            PE ModuleImport = Dependencies.LoadImport(DllImport.Name, null, DllImport.IsDelayLoad());
-            string ModuleFilepath = (ModuleImport != null) ? ModuleImport.Filepath : null;
-
-            foreach (var Import in BinaryCache.LookupImports(DllImport, ModuleFilepath))
+            string moduleFilepath = module?.Filepath;
+            foreach (var Import in BinaryCache.LookupImports(DllImport, moduleFilepath))
             {
-                this.Items.Add(new DisplayPeImport(Import.Item1, SymPrv, ModuleFilepath, Import.Item2));
+                this.Items.Add(new DisplayPeImport(Import.Item1, SymPrv, moduleFilepath, Import.Item2));
             }
         }
     }

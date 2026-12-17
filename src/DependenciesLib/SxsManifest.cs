@@ -9,6 +9,7 @@ using System.Text.RegularExpressions;
 
 using Dependencies.ClrPh;
 using LibSxS.Delta;
+using IOPath = System.IO.Path;
 
 namespace Dependencies;
 
@@ -16,6 +17,8 @@ namespace Dependencies;
 #region Sxs Classes
 public class SxsEntry
 {
+    internal const string UnresolvedPath = "file ???";
+
     public SxsEntry(string _Name, string _Path, string _Version = "", string _Type = "", string _PublicKeyToken = "")
     {
 
@@ -36,11 +39,31 @@ public class SxsEntry
     }
 
     public SxsEntry(XElement SxsAssemblyIdentity, XElement SxsFile, string Folder)
+        : this(SxsAssemblyIdentity, SxsFile, Folder, null)
     {
-        var RelPath = SxsFile.Attribute("name").Value.ToString();
+    }
 
-        Name = System.IO.Path.GetFileName(RelPath);
-        Path = System.IO.Path.Combine(Folder, RelPath);
+    internal SxsEntry(XElement SxsAssemblyIdentity, XElement SxsFile, string Folder, string processorArch)
+    {
+        string relativePath = SxsFile.Attribute("name").Value;
+        if (string.IsNullOrEmpty(processorArch))
+            processorArch = (string)SxsAssemblyIdentity?.Attribute("processorArchitecture");
+
+        try
+        {
+            Name = IOPath.GetFileName(relativePath);
+            string loadFrom = (string)SxsFile.Attribute("loadFrom");
+            Path = string.IsNullOrEmpty(loadFrom)
+                ? IOPath.Combine(Folder, relativePath)
+                : ResolveLoadFrom(Folder, Name, loadFrom, processorArch);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException)
+        {
+            // Keep the entry so a malformed redirect still blocks normal DLL search.
+            Name ??= relativePath;
+            Path = UnresolvedPath;
+        }
+
         Version = "";
         Type = "";
         PublicKeyToken = "";
@@ -56,14 +79,24 @@ public class SxsEntry
             if (SxsAssemblyIdentity.Attribute("publicKeyToken") != null)
                 PublicKeyToken = SxsAssemblyIdentity.Attribute("publicKeyToken").Value.ToString();
         }
+    }
 
+    private static string ResolveLoadFrom(string folder, string name, string loadFrom, string processorArch)
+    {
+        string target = Environment.ExpandEnvironmentVariables(loadFrom);
+        // Windows appends the DLL name only when loadFrom ends in a path separator.
+        if (target.EndsWith(@"\", StringComparison.Ordinal) || target.EndsWith("/", StringComparison.Ordinal))
+            target = IOPath.Combine(target, name);
 
-        // TODO : DLL search order ?
-        //if (!File.Exists(Path))
-        //{
-        //    Path = "???";
-        //}
-
+        string path = IOPath.GetFullPath(IOPath.Combine(folder, target));
+        // NativeFile disables WOW64 redirection, so apply the manifest target's view here.
+        if (Environment.Is64BitOperatingSystem && string.Equals(processorArch, "x86", StringComparison.OrdinalIgnoreCase))
+        {
+            string system = Environment.GetFolderPath(Environment.SpecialFolder.System) + IOPath.DirectorySeparatorChar;
+            if (path.StartsWith(system, StringComparison.OrdinalIgnoreCase))
+                return IOPath.Combine(Environment.GetFolderPath(Environment.SpecialFolder.SystemX86), path.Substring(system.Length));
+        }
+        return path;
     }
 
     public string Name;
@@ -76,14 +109,20 @@ public class SxsEntry
 public class SxsEntries : List<SxsEntry>
 {
     public bool HasError = false;
-    public static SxsEntries FromSxsAssembly(XElement SxsAssembly, XNamespace Namespace, string Folder)
+    public static SxsEntries FromSxsAssembly(XElement SxsAssembly, XNamespace Namespace, string Folder) =>
+        FromSxsAssembly(SxsAssembly, Namespace, Folder, null);
+
+    internal static SxsEntries FromSxsAssembly(XElement SxsAssembly, XNamespace Namespace, string Folder, string processorArch)
     {
         SxsEntries Entries = new SxsEntries();
 
         XElement SxsAssemblyIdentity = SxsAssembly.Element(Namespace + "assemblyIdentity");
-        foreach (XElement SxsFile in SxsAssembly.Elements(Namespace + "file"))
+        // A v1 manifest can specify loadFrom on an asmv3:file element.
+        XNamespace assemblyV3 = "urn:schemas-microsoft-com:asm.v3";
+        foreach (XElement SxsFile in SxsAssembly.Elements().Where(file =>
+            file.Name == Namespace + "file" || file.Name == assemblyV3 + "file"))
         {
-            Entries.Add(new SxsEntry(SxsAssemblyIdentity, SxsFile, Folder));
+            Entries.Add(new SxsEntry(SxsAssemblyIdentity, SxsFile, Folder, processorArch));
         }
 
         return Entries;
@@ -248,7 +287,7 @@ public class SxsManifest
         // Could not find the dependency
         {
             SxsEntries EntriesFromElement = new SxsEntries();
-            EntriesFromElement.Add(new SxsEntry(SxsManifestName, "file ???"));
+            EntriesFromElement.Add(new SxsEntry(SxsManifestName, SxsEntry.UnresolvedPath));
             return EntriesFromElement;
         }
     }
@@ -276,7 +315,7 @@ public class SxsManifest
         //</ assembly >
         foreach (XElement SxsAssembly in XmlManifest.Descendants(Namespace + "assembly"))
         {
-            AdditionnalDependencies.AddRange(SxsEntries.FromSxsAssembly(SxsAssembly, Namespace, Folder));
+            AdditionnalDependencies.AddRange(SxsEntries.FromSxsAssembly(SxsAssembly, Namespace, Folder, ProcessorArch));
         }
 
         // Find any dependencies :
@@ -362,7 +401,7 @@ public class SxsManifest
                     OverridingManifest,
                     RootPeFolder,
                     RootPeFilename,
-                    Pe.GetProcessor()
+                    FindPe.GetTargetProcessor(Pe)
                 );
             }
             catch (Exception)
@@ -385,7 +424,7 @@ public class SxsManifest
             ManifestStream,
             RootPeFolder,
             RootPeFilename,
-            Pe.GetProcessor()
+            FindPe.GetTargetProcessor(Pe)
             );
         return Entries;
     }

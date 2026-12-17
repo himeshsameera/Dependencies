@@ -33,6 +33,11 @@ PE::!PE() {
 
 bool PE::Load()
 {
+    return Load(true);
+}
+
+bool PE::Load(bool verifyChecksum)
+{
     // Load PE as mapped section
     wchar_t* PvFilepath = (wchar_t*)(Marshal::StringToHGlobalUni(Filepath)).ToPointer();
     this->LoadSuccessful = m_Impl->LoadPE(PvFilepath);
@@ -49,6 +54,12 @@ bool PE::Load()
         return false;
     }
 
+    if (verifyChecksum)
+    {
+        auto& image = m_Impl->m_PvMappedImage;
+        Properties->CorrectChecksum = image.NtHeaders->OptionalHeader.CheckSum == PhCheckSumMappedImage(&image);
+        Properties->ChecksumVerified = true;
+    }
 
     return LoadSuccessful;
 }
@@ -70,7 +81,6 @@ bool PE::InitProperties()
     Properties->Machine = PvMappedImage.NtHeaders->FileHeader.Machine;
     Properties->Magic = m_Impl->m_PvMappedImage.Magic;
     Properties->Checksum = PvMappedImage.NtHeaders->OptionalHeader.CheckSum;
-    Properties->CorrectChecksum = (PvMappedImage.NtHeaders->OptionalHeader.CheckSum == PhCheckSumMappedImage(&PvMappedImage));
 
     RtlSecondsSince1970ToTime(PvMappedImage.NtHeaders->FileHeader.TimeDateStamp, &time);
     PhLargeIntegerToLocalSystemTime(&systemTime, &time);

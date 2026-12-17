@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using CliWrap;
 using CliWrap.Buffered;
+using CliWrap.Builders;
 using Dependencies.ClrPh;
 using NUnit.Framework;
 
@@ -20,6 +21,7 @@ public class TestEnvironment
     {
         // Native initialization changes process-wide state; finish it before any tests run.
         Assert.That(Phlib.InitializePhLib(), Is.True, "Could not initialize phlib.");
+        BinaryCache.InitializeBinaryCache(false);
     }
 
     public static string TestDataPath(string fileName)
@@ -27,10 +29,15 @@ public class TestEnvironment
         return Path.Combine(TestContext.CurrentContext.TestDirectory, "TestData", fileName);
     }
 
-    public static (int ExitCode, string StandardOutput, string StandardError) RunCli(params string[] arguments)
+    public static (int ExitCode, string StandardOutput, string StandardError) RunCli(params string[] arguments) =>
+        RunCli(_ => { }, arguments);
+
+    public static (int ExitCode, string StandardOutput, string StandardError) RunCli(
+        Action<EnvironmentVariablesBuilder> environment, params string[] arguments)
     {
         var result = Cli.Wrap(Path.Combine(TestContext.CurrentContext.TestDirectory, "Dependencies.exe"))
             .WithArguments(arguments)
+            .WithEnvironmentVariables(environment)
             .WithValidation(CommandResultValidation.None)
             .ExecuteBufferedAsync()
             .GetAwaiter()

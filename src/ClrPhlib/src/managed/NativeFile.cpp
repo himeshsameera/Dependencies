@@ -1,44 +1,10 @@
 #include "NativeFile.h"
-#include "ClrPhlib.h"
-#include <phconfig.h>
 #include <vcclr.h>
 #include <bcrypt.h>
 
 using namespace Dependencies;
 using namespace ClrPh;
 using namespace System::Text;
-
-static bool isCurrentProcessWow64 = CLRPH_ARCH::WOW64 == Phlib::GetClrPhArch();
-static PVOID FsRedirectionValue = NULL;
-#define WITH_WOW64_FS_REDIRECTION_DISABLED(action) do { \
-    DisableWow64FsRedirection(); \
-    action \
-    RevertWow64FsRedirection(); \
-} while (false)
-
-bool NativeFile::DisableWow64FsRedirection()
-{
-    if (!isCurrentProcessWow64)
-        return true;
-
-    BOOL bWow64RedirectionDisabled = Wow64DisableWow64FsRedirection(
-        &FsRedirectionValue
-    );
-
-    return (bWow64RedirectionDisabled == TRUE);
-}
-
-bool NativeFile::RevertWow64FsRedirection()
-{
-    if (!isCurrentProcessWow64)
-        return true;
-
-    BOOL bWow64RedirectionReverted = Wow64RevertWow64FsRedirection(
-        FsRedirectionValue
-    );
-
-    return (bWow64RedirectionReverted == TRUE);
-}
 
 bool NativeFile::Exists(_In_ String^ Path)
 {
@@ -47,24 +13,25 @@ bool NativeFile::Exists(_In_ String^ Path)
 
 bool NativeFile::Exists(_In_ String^ Path, bool IsFolder)
 {
-    bool bFileExists = false;
     pin_ptr<const wchar_t> RawPath = PtrToStringChars(Path);
+    Wow64FsRedirectionGuard guard;
+    DWORD FileAttributes = GetFileAttributes(RawPath);
+    return FileAttributes != INVALID_FILE_ATTRIBUTES && (IsFolder || !(FileAttributes & FILE_ATTRIBUTE_DIRECTORY));
+}
 
+System::IO::FileStream^ NativeFile::OpenRead(_In_ String^ Path)
+{
+    Wow64FsRedirectionGuard guard;
+    return System::IO::File::OpenRead(Path);
+}
 
-    WITH_WOW64_FS_REDIRECTION_DISABLED({
-
-        DWORD FileAttributes = GetFileAttributes(RawPath);
-        //Console::WriteLine("FileAttributes: {0:x}", FileAttributes);
-
-        bFileExists = (FileAttributes != INVALID_FILE_ATTRIBUTES);
-        if (!IsFolder)
-        {
-            bFileExists &= !(FileAttributes & FILE_ATTRIBUTE_DIRECTORY);
-        }
-
-    });
-
-    return bFileExists;
+Int64 NativeFile::GetChangeTime(System::IO::FileStream^ stream)
+{
+    FILE_BASIC_INFO info = {};
+    HANDLE handle = stream->SafeFileHandle->DangerousGetHandle().ToPointer();
+    BOOL success = GetFileInformationByHandleEx(handle, FileBasicInfo, &info, sizeof(info));
+    GC::KeepAlive(stream);
+    return success ? info.ChangeTime.QuadPart : 0;
 }
 
 void NativeFile::Copy(_In_ String^ sourceFileName, _In_ String^ destFileName)
@@ -72,14 +39,8 @@ void NativeFile::Copy(_In_ String^ sourceFileName, _In_ String^ destFileName)
     pin_ptr<const wchar_t> RawSourceFilepath = PtrToStringChars(sourceFileName);
     pin_ptr<const wchar_t> RawDestFilepath = PtrToStringChars(destFileName);
 
-    WITH_WOW64_FS_REDIRECTION_DISABLED({
-
-        CopyFile(
-            RawSourceFilepath,
-            RawDestFilepath,
-            false
-        );
-    });
+    Wow64FsRedirectionGuard guard;
+    CopyFile(RawSourceFilepath, RawDestFilepath, false);
 }
 
 String^ NativeFile::GetPartialHashFile(_In_ String^ Path, _In_ size_t FileSize)
@@ -95,9 +56,8 @@ String^ NativeFile::GetPartialHashFile(_In_ String^ Path, _In_ size_t FileSize)
     String^ PartialHash;
     pin_ptr<const wchar_t> RawPath = PtrToStringChars(Path);
 
-
-    WITH_WOW64_FS_REDIRECTION_DISABLED({
-
+    {
+        Wow64FsRedirectionGuard guard;
         fileHandle = CreateFile(
             RawPath,
             FILE_GENERIC_READ,
@@ -107,7 +67,7 @@ String^ NativeFile::GetPartialHashFile(_In_ String^ Path, _In_ size_t FileSize)
             FILE_ATTRIBUTE_NORMAL,
             NULL
         );
-    });
+    }
 
     if ((INVALID_HANDLE_VALUE == fileHandle))
         goto CleanupExit;

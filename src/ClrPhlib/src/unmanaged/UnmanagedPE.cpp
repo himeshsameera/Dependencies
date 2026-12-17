@@ -1,4 +1,5 @@
 #include "ClrPhlib.h"
+#include "NativeFile.h"
 #include "UnmanagedPh.h"
 #include <phnt_ntdef.h>
 
@@ -26,6 +27,7 @@ bool UnmanagedPE::LoadPE(LPWSTR Filepath)
 
     memset(&m_PvMappedImage, 0, sizeof(PH_MAPPED_IMAGE));
 
+    Wow64FsRedirectionGuard guard;
     m_bImageLoaded = NT_SUCCESS(PhLoadMappedImage(
         Filepath,
         NULL,

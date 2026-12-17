@@ -30,7 +30,18 @@ public enum class CLRPH_DEMANGLER
 #pragma endregion ENUMS
 
 #pragma region TYPES
-public ref class ApiSetTarget : List<String^> {};
+// Keep the host list for schema dumps and retain the importer for resolution.
+public ref class ApiSetTarget : List<String^>
+{
+public:
+    String^ GetHost(String^ importer);
+
+internal:
+    void AddMapping(String^ importer, String^ host);
+
+private:
+    Dictionary<String^, String^>^ const hosts = gcnew Dictionary<String^, String^>(StringComparer::OrdinalIgnoreCase);
+};
 
 public ref class ApiSetSchema abstract
 {
@@ -127,6 +138,7 @@ public ref struct PeProperties {
 
 
     Int32 Checksum;
+    Boolean ChecksumVerified;
     Boolean CorrectChecksum;
 
     Int16 Subsystem;
@@ -146,8 +158,11 @@ public:
     PE(_In_ String^ Filepath);
     ~PE();
 
-    // Mapped the PE in memory and init infos
+    // Map the PE, read its headers and verify the checksum by default.
     bool Load();
+
+    // The header checksum is always available. Only use CorrectChecksum when ChecksumVerified is true.
+    bool Load(bool verifyChecksum);
 
     // Unmapped the PE from memory
     void Unload();

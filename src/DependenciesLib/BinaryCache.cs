@@ -1,10 +1,12 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Diagnostics;
 using Dependencies.ClrPh;
 using System.ComponentModel;
 using System.Linq;
+using System.Security.Cryptography;
 
 namespace Dependencies;
 
@@ -35,7 +37,11 @@ public abstract class BinaryCache
         }
     }
 
-    public static void InitializeBinaryCache(bool UseCache)
+    internal bool VerifyChecksums { get; private set; } = true;
+
+    public static void InitializeBinaryCache(bool UseCache) => InitializeBinaryCache(UseCache, verifyChecksums: true);
+
+    public static void InitializeBinaryCache(bool UseCache, bool verifyChecksums)
     {
         if (UseCache)
         {
@@ -43,11 +49,11 @@ public abstract class BinaryCache
                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                "Dependencies"
            );
-            Instance = new BinaryCacheImpl(ApplicationLocalAppDataPath, 200);
+            Instance = new BinaryCacheImpl(ApplicationLocalAppDataPath, 200) { VerifyChecksums = verifyChecksums };
         }
         else
         {
-            Instance = new BinaryNoCacheImpl();
+            Instance = new BinaryNoCacheImpl { VerifyChecksums = verifyChecksums };
         }
 
         Instance.Load();
@@ -71,62 +77,78 @@ public abstract class BinaryCache
         return Instance.GetBinary(PePath);
     }
 
-    public static Tuple<ModuleSearchStrategy, PE> ResolveModule(string ModuleName)
+    // Uncached loads own a native file mapping. Cached PEs are shared until Unload.
+    public static void ReleasePe(PE module)
     {
-        PE RootPe = LoadPe(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "ntdll.dll"));
-        string WorkingDirectory = Path.GetDirectoryName(RootPe.Filepath);
-        List<string> CustomSearchFolders = new List<string>();
-        SxsEntries SxsCache = SxsManifest.GetSxsEntries(RootPe);
-
-        return ResolveModule(RootPe, ModuleName, SxsCache, CustomSearchFolders, WorkingDirectory);
+        if (Instance is BinaryNoCacheImpl)
+            module?.Dispose();
     }
 
-    public static Tuple<ModuleSearchStrategy, PE> ResolveModule(PE RootPe, string ModuleName)
+    public static (ModuleSearchStrategy, PE) ResolveModule(string ModuleName)
     {
-        string WorkingDirectory = Path.GetDirectoryName(RootPe.Filepath);
-        List<string> CustomSearchFolders = new List<string>();
-        SxsEntries SxsCache = SxsManifest.GetSxsEntries(RootPe);
-
-        return ResolveModule(RootPe, ModuleName, SxsCache, CustomSearchFolders, WorkingDirectory);
-    }
-
-
-    public static Tuple<ModuleSearchStrategy, PE> ResolveModule(PE RootPe, string ModuleName, SxsEntries SxsCache, List<string> CustomSearchFolders, string WorkingDirectory)
-    {
-        Tuple<ModuleSearchStrategy, string> ResolvedFilepath;
-
-        // if no extension is used, assume a .dll
-        if (Path.GetExtension(ModuleName) == string.Empty)
+        var system = Environment.Is64BitOperatingSystem && !Environment.Is64BitProcess
+            ? Environment.SpecialFolder.SystemX86 : Environment.SpecialFolder.System;
+        var root = LoadPe(Path.Combine(Environment.GetFolderPath(system), "ntdll.dll"));
+        try
         {
-            ModuleName = string.Format("{0:s}.dll", ModuleName);
+            return root?.LoadSuccessful == true
+                ? ResolveModule(root, ModuleName)
+                : (ModuleSearchStrategy.NOT_FOUND, null);
+        }
+        finally
+        {
+            ReleasePe(root);
+        }
+    }
+
+    public static (ModuleSearchStrategy, PE) ResolveImport(PE rootPe, string moduleName, SxsEntries sxsCache,
+        List<string> customSearchFolders, string workingDirectory, bool isRequired, PE declaringAssembly = null,
+        string importerPath = null)
+    {
+        var (strategy, module) = ResolveModule(rootPe, moduleName, sxsCache, customSearchFolders, workingDirectory,
+            declaringAssembly?.Filepath, importerPath);
+        // A static import must resolve at load time even if its contract is registered.
+        if (isRequired && strategy == ModuleSearchStrategy.ApiSetWithoutHost)
+            return (ModuleSearchStrategy.NOT_FOUND, null);
+
+        return (strategy, module);
+    }
+
+    public static (ModuleSearchStrategy, PE) ResolveModule(PE RootPe, string ModuleName, SxsEntries SxsCache = null,
+        List<string> CustomSearchFolders = null, string WorkingDirectory = null, string declaringAssemblyPath = null,
+        string importerPath = null)
+    {
+        if (declaringAssemblyPath == null && Path.GetExtension(ModuleName) == string.Empty)
+            ModuleName += ".dll";
+
+        // The immediate importer selects the host. The application still controls the DLL search.
+        bool isApiSet = TryLookupApiSetLibrary(ModuleName, importerPath ?? declaringAssemblyPath ?? RootPe.Filepath, out string host);
+        if (isApiSet)
+        {
+            // A registered contract with no host has no DLL to search for on this system.
+            if (string.IsNullOrEmpty(host))
+                return (ModuleSearchStrategy.ApiSetWithoutHost, null);
+
+            ModuleName = host;
         }
 
-        string ApiSetName = LookupApiSetLibrary(ModuleName);
-        if (!string.IsNullOrEmpty(ApiSetName))
+        var (location, path) = FindPe.FindPeFromDefault(RootPe, ModuleName, SxsCache, CustomSearchFolders,
+            WorkingDirectory, declaringAssemblyPath);
+        // P/Invoke probes the literal name first. Only append .dll to a rooted path
+        // when its filename has no dot. Relative names can include dots.
+        if (path == null && declaringAssemblyPath != null && !isApiSet &&
+            (!Path.IsPathRooted(ModuleName) || !Path.GetFileName(ModuleName).Contains(".")) &&
+            !ModuleName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) &&
+            !ModuleName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
         {
-            ModuleName = ApiSetName;
+            (location, path) = FindPe.FindPeFromDefault(RootPe, ModuleName + ".dll", SxsCache,
+                CustomSearchFolders, WorkingDirectory, declaringAssemblyPath);
         }
-
-        ResolvedFilepath = FindPe.FindPeFromDefault(RootPe, ModuleName, SxsCache, CustomSearchFolders, WorkingDirectory);
-
-        // ApiSet override the underneath search location if found or not
-        ModuleSearchStrategy ModuleLocation = ResolvedFilepath.Item1;
-        if (!string.IsNullOrEmpty(ApiSetName) /*&& (ResolvedFilepath.Item2 != null)*/)
-            ModuleLocation = ModuleSearchStrategy.ApiSetSchema;
-
-        //
-        PE ResolvedModule = null;
-        if (ResolvedFilepath.Item2 != null)
-            ResolvedModule = LoadPe(ResolvedFilepath.Item2);
-
-
-        return new Tuple<ModuleSearchStrategy, PE>(ModuleLocation, ResolvedModule);
+        return LoadResolvedModule(isApiSet ? ModuleSearchStrategy.ApiSetSchema : location, path);
     }
 
-    public static Tuple<ModuleSearchStrategy, PE> ResolveModule(PE RootPe, string ModulePath, string WorkingDirectory)
+    public static (ModuleSearchStrategy, PE) ResolveModule(PE RootPe, string ModulePath, string WorkingDirectory)
     {
-        Tuple<ModuleSearchStrategy, string> ResolvedFilepath;
-
         string absPath;
         if (string.IsNullOrWhiteSpace(ModulePath))
             throw new ArgumentException("File path cannot be null or empty.", nameof(ModulePath));
@@ -147,163 +169,87 @@ public abstract class BinaryCache
             absPath = Path.GetFullPath(absPath);
         }
 
-        if (File.Exists(absPath))
-        {
-            // if the file exists, we can use it directly
-            ResolvedFilepath = new Tuple<ModuleSearchStrategy, string>(ModuleSearchStrategy.Fullpath, absPath);
-        }
-        else
-        {
-            // Can not find the path.
-            ResolvedFilepath = new Tuple<ModuleSearchStrategy, string>(ModuleSearchStrategy.NOT_FOUND, null);
-        }
-
-        PE ResolvedModule = null;
-        if (ResolvedFilepath.Item2 != null)
-            ResolvedModule = LoadPe(ResolvedFilepath.Item2);
-
-
-        return new Tuple<ModuleSearchStrategy, PE>(ResolvedFilepath.Item1, ResolvedModule);
+        return LoadResolvedModule(ModuleSearchStrategy.Fullpath, absPath);
     }
 
-    private static ApiSetSchema ApiSetmapCache = Phlib.GetApiSetSchema();
-
-    /// <summary>
-    /// Attempt to query the HostDll pointed by the Apiset contract.
-    /// </summary>
-    /// <param name="ImportDllName"> DLL name as in the parent import entry. May or may not be an apiset contract </param>
-    /// <returns> Return the first host dll pointed by the apiset contract if found, otherwise it return an empty string.</returns>
-    public static string LookupApiSetLibrary(string ImportDllName)
+    private static (ModuleSearchStrategy, PE) LoadResolvedModule(ModuleSearchStrategy strategy, string path)
     {
-        // Look for api set target
-        if (!ImportDllName.StartsWith("api-", StringComparison.CurrentCultureIgnoreCase) && !ImportDllName.StartsWith("ext-", StringComparison.CurrentCultureIgnoreCase))
-            return "";
+        // A named API-set host can be missing even when its contract is registered.
+        // Uncached loads can also return a PE whose mapping failed.
+        PE module = path == null || path == SxsEntry.UnresolvedPath ? null : LoadPe(path);
+        if (module?.LoadSuccessful == true)
+            return (strategy, module);
 
+        ReleasePe(module);
+        return (ModuleSearchStrategy.NOT_FOUND, null);
+    }
 
-        // Strip the .dll extension and search for matching targets
-        var ImportDllWIthoutExtension = Path.GetFileNameWithoutExtension(ImportDllName);
-        var Targets = ApiSetmapCache.Lookup(ImportDllWIthoutExtension);
-        if ((Targets != null) && (Targets.Count > 0))
-            return Targets[0];
+    private static readonly ApiSetSchema ApiSetmapCache = Phlib.GetApiSetSchema();
 
-        return "";
+    private static bool TryLookupApiSetLibrary(string moduleName, string importerPath, out string host)
+    {
+        host = string.Empty;
+        if (!moduleName.StartsWith("api-", StringComparison.OrdinalIgnoreCase) &&
+            !moduleName.StartsWith("ext-", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var targets = ApiSetmapCache.Lookup(Path.GetFileNameWithoutExtension(moduleName));
+        if (targets == null)
+            return false;
+
+        host = targets.GetHost(Path.GetFileName(importerPath));
+        return true;
+    }
+
+    public static string LookupApiSetLibrary(string ImportDllName, string importerPath = null)
+    {
+        TryLookupApiSetLibrary(ImportDllName, importerPath, out string host);
+        return host;
+    }
+
+    private static List<PeExport> ReadExports(string moduleFilePath)
+    {
+        if (moduleFilePath == null)
+            return [];
+
+        string host = LookupApiSetLibrary(moduleFilePath);
+        var module = string.IsNullOrEmpty(host) ? LoadPe(moduleFilePath) : ResolveModule(host).Item2;
+        try
+        {
+            return module?.GetExports() ?? [];
+        }
+        finally
+        {
+            ReleasePe(module);
+        }
+    }
+
+    private static bool MatchesImport(PeExport export, string name, int ordinal, bool byOrdinal)
+    {
+        // A named export can also be imported by its ordinal.
+        return byOrdinal ? export.Ordinal == ordinal : export.Name == name || export.ForwardedName == name;
     }
 
     public static bool LookupImport(string ModuleFilePath, string ImportName, int ImportOrdinal, bool ImportByOrdinal)
     {
-        if (ModuleFilePath == null)
-            return false;
-
-        string ApiSetName = LookupApiSetLibrary(ModuleFilePath);
-        if (!string.IsNullOrEmpty(ApiSetName))
-        {
-            ModuleFilePath = ApiSetName;
-        }
-
-        PE Module = LoadPe(ModuleFilePath);
-        if (Module == null)
-            return false;
-
-        foreach (var export in Module.GetExports())
-        {
-            if (ImportByOrdinal)
-            {
-                if ((export.Ordinal == ImportOrdinal) && export.ExportByOrdinal)
-                    return true;
-            }
-            else
-            {
-                if (export.ForwardedName == ImportName)
-                    return true;
-
-                if (export.Name == ImportName)
-                    return true;
-
-            }
-
-        }
-
-        return false;
+        return ReadExports(ModuleFilePath).Exists(export =>
+            MatchesImport(export, ImportName, ImportOrdinal, ImportByOrdinal));
     }
 
     public static List<Tuple<PeImport, bool>> LookupImports(PeImportDll ParentImports, List<PeExport> ModuleExports)
     {
-        List<Tuple<PeImport, bool>> Result = new List<Tuple<PeImport, bool>>();
-
-        foreach (PeImport Import in ParentImports.ImportList)
+        List<Tuple<PeImport, bool>> result = new(ParentImports.ImportList.Count);
+        foreach (var import in ParentImports.ImportList)
         {
-            bool bFoundImport = false;
-
-            foreach (var export in ModuleExports)
-            {
-                if (Import.ImportByOrdinal)
-                {
-                    // Even if the export has a Name (therefore not a pure export by ordinal)
-                    // we can still possibly import it by its ordinal, although it's not recommended.
-                    if ((export.Ordinal == Import.Ordinal) /*&& export.ExportByOrdinal*/)
-                    {
-                        bFoundImport = true;
-                        break;
-                    }
-
-                }
-                else
-                {
-                    if (export.ForwardedName == Import.Name)
-                    {
-                        bFoundImport = true;
-                        break;
-                    }
-
-
-                    if (export.Name == Import.Name)
-                    {
-                        bFoundImport = true;
-                        break;
-                    }
-
-                }
-            }
-
-            Result.Add(new Tuple<PeImport, bool>(Import, bFoundImport));
+            bool found = ModuleExports.Exists(export =>
+                MatchesImport(export, import.Name, import.Ordinal, import.ImportByOrdinal));
+            result.Add(Tuple.Create(import, found));
         }
-
-        return Result;
+        return result;
     }
 
-    public static List<Tuple<PeImport, bool>> LookupImports(PeImportDll ModuleImport, string ModuleFilePath)
-    {
-        PE Module = null;
-        List<Tuple<PeImport, bool>> Result = new List<Tuple<PeImport, bool>>();
-
-        // if there is a module name, try to resolve apiset for attempting to load it
-        if (ModuleFilePath != null)
-        {
-            string ApiSetName = LookupApiSetLibrary(ModuleFilePath);
-            if (!string.IsNullOrEmpty(ApiSetName))
-            {
-                Module = ResolveModule(ApiSetName).Item2;
-            }
-            else
-            {
-                Module = LoadPe(ModuleFilePath);
-            }
-        }
-
-        // If the module has not been found, mark all imports as not found
-        if (Module == null)
-        {
-            foreach (PeImport Import in ModuleImport.ImportList)
-            {
-                Result.Add(new Tuple<PeImport, bool>(Import, false));
-            }
-
-            return Result;
-        }
-
-        return LookupImports(ModuleImport, Module.GetExports());
-
-    }
+    public static List<Tuple<PeImport, bool>> LookupImports(PeImportDll ModuleImport, string ModuleFilePath) =>
+        LookupImports(ModuleImport, ReadExports(ModuleFilePath));
 
     #endregion PublicAPI
 
@@ -334,7 +280,7 @@ public class BinaryCacheImpl : BinaryCache
 {
     public BinaryCacheImpl(string ApplicationAppDataPath, int _MaxBinaryCount)
     {
-        BinaryDatabase = new Dictionary<string, PE>();
+        BinaryDatabase = new Dictionary<string, PE>(StringComparer.OrdinalIgnoreCase);
         MaxBinaryCount = _MaxBinaryCount;
         string platform = (IntPtr.Size == 8) ? "x64" : "x86";
 
@@ -381,6 +327,7 @@ public class BinaryCacheImpl : BinaryCache
             kv.Value.Unload();
         }
         BinaryDatabase.Clear();
+        sourceHashes.Clear();
 
         foreach (var file in new DirectoryInfo(BinaryCacheFolderPath).EnumerateFiles()
             .OrderByDescending(fi => fi.LastAccessTime).Skip(MaxBinaryCount))
@@ -416,7 +363,7 @@ public class BinaryCacheImpl : BinaryCache
         }
         catch { }
 
-        if (!cachedPE.Load())
+        if (!cachedPE.Load(VerifyChecksums))
         {
             return null;
         }
@@ -442,59 +389,69 @@ public class BinaryCacheImpl : BinaryCache
 
     public override PE GetBinary(string PePath)
     {
-        //Debug.WriteLine(string.Format("Attempt to load : {0:s}", PePath), "BinaryCache");
-
         if (!NativeFile.Exists(PePath))
-        {
-            Debug.WriteLine(string.Format("File not present on the filesystem : {0:s} ", PePath), "BinaryCache");
             return null;
-        }
 
-        string PeHash = GetBinaryHash(PePath);
-        //Debug.WriteLine(string.Format("File {0:s} hash : {1:s} ", PePath, PeHash), "BinaryCache");
-
-        // A sync lock is mandatory here in order not to load twice the
-        // same binary from two differents workers
-        PE cachedPE;
-        lock (BinaryDatabase)
+        string fullPath = Path.GetFullPath(PePath);
+        try
         {
-            // Memory Cache "miss"
-            if (!BinaryDatabase.TryGetValue(PeHash, out cachedPE))
+            // Keep the source stable until any required disk copy is complete.
+            using var stream = NativeFile.OpenRead(fullPath);
+            // Keep full-file hashes separate from the old first-kilobyte cache entries.
+            string hash = "sha256-" + GetBinaryHash(fullPath, stream);
+            lock (BinaryDatabase)
             {
-                cachedPE = LoadCachedBinary(PeHash);
+                // Identical bytes can share a disk copy, but each path owns its search context.
+                string cacheKey = hash + ":" + fullPath;
+                if (BinaryDatabase.TryGetValue(cacheKey, out var cachedPE))
+                    return cachedPE;
+
+                cachedPE = LoadCachedBinary(hash);
                 if (cachedPE == null)
                 {
-                    // Disk Cache miss
-                    string DestFilePath = Path.Combine(BinaryCacheFolderPath, PeHash);
-                    if (!File.Exists(DestFilePath) && (DestFilePath != PePath))
-                    {
-                        // Debug.WriteLine(string.Format("FileCopy from {0:s} to {1:s}", PePath, DestFilePath), "BinaryCache");
-                        NativeFile.Copy(PePath, DestFilePath);
-                    }
-                    cachedPE = LoadCachedBinary(PeHash);
+                    string destination = Path.Combine(BinaryCacheFolderPath, hash);
+                    if (!File.Exists(destination))
+                        NativeFile.Copy(fullPath, destination);
+                    cachedPE = LoadCachedBinary(hash);
                     if (cachedPE == null)
-                    {
-                        BinaryDatabase.Remove(PeHash);
                         return null;
-                    }
                 }
-                BinaryDatabase.Add(PeHash, cachedPE);
+                cachedPE.Filepath = fullPath;
+                BinaryDatabase.Add(cacheKey, cachedPE);
+                return cachedPE;
             }
         }
-
-        PE ShadowBinary = cachedPE;
-        ShadowBinary.Filepath = Path.GetFullPath(PePath); // convert any paths to an absolute one.
-
-        Debug.WriteLine(string.Format("File {0:s} loaded from {1:s}", PePath, Path.Combine(BinaryCacheFolderPath, PeHash)), "BinaryCache");
-        return ShadowBinary;
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The file may have been removed or locked after the existence check.
+            return null;
+        }
     }
 
-    protected string GetBinaryHash(string PePath)
+    protected string GetBinaryHash(string path)
     {
-        return NativeFile.GetPartialHashFile(PePath, 1024);
+        string fullPath = Path.GetFullPath(path);
+        using var stream = NativeFile.OpenRead(fullPath);
+        return GetBinaryHash(fullPath, stream);
+    }
+
+    private string GetBinaryHash(string fullPath, FileStream stream)
+    {
+        long changed = NativeFile.GetChangeTime(stream);
+        long length = stream.Length;
+        if (sourceHashes.TryGetValue(fullPath, out var cached) &&
+            cached.ChangeTime == changed && cached.Length == length)
+            return cached.Hash;
+
+        string hash = Convert.ToHexString(SHA256.HashData(stream));
+        // Rapid writes can share a timestamp. Only reuse hashes of stable files.
+        if (changed > 0 && changed < DateTime.UtcNow.AddSeconds(-2).ToFileTimeUtc())
+            sourceHashes[fullPath] = (changed, length, hash);
+        return hash;
     }
 
     #region Members
+    private readonly ConcurrentDictionary<string, (long ChangeTime, long Length, string Hash)> sourceHashes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, PE> BinaryDatabase;
     private int MaxBinaryCount;
 
@@ -509,7 +466,7 @@ public class BinaryNoCacheImpl : BinaryCache
     public override PE GetBinary(string PePath)
     {
         PE pefile = new PE(PePath);
-        pefile.Load();
+        pefile.Load(VerifyChecksums);
 
         return pefile;
     }

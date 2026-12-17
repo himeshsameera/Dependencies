@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
@@ -20,6 +21,30 @@ namespace Dependencies;
 /// </summary>
 public struct ImportContext
 {
+    public ImportContext(string moduleName, ModuleSearchStrategy location, PE module, ModuleFlag flags = ModuleFlag.NoFlag,
+        string importerPath = null)
+    {
+        ModuleName = moduleName;
+        ModuleLocation = location;
+        PeProperties = module;
+        PeFilePath = module?.Filepath;
+        Flags = flags;
+        if (module == null)
+            Flags |= ModuleFlag.NotFound;
+
+        // Keep the host name visible in the tree even when the host DLL is missing.
+        ApiSetModuleName = location == ModuleSearchStrategy.ApiSetSchema || module == null
+            ? BinaryCache.LookupApiSetLibrary(moduleName, importerPath)
+            : null;
+        IsApiSet = !string.IsNullOrEmpty(ApiSetModuleName);
+        if (IsApiSet)
+        {
+            Flags |= ModuleFlag.ApiSet;
+            if (moduleName.StartsWith("ext-", StringComparison.OrdinalIgnoreCase))
+                Flags |= ModuleFlag.ApiSetExt;
+        }
+    }
+
     // Import "identifier"
     public string ModuleName;
 
@@ -415,7 +440,7 @@ public class ModuleTreeViewItem : TreeViewItem, INotifyPropertyChanged
         // Check we have any imports issues
         foreach (PeImportDll DllImport in ParentModule.ModuleInfo.Imports)
         {
-            if (DllImport.Name != ModuleInfo._Name)
+            if (!string.Equals(DllImport.Name, ModuleInfo._Name, StringComparison.OrdinalIgnoreCase))
                 continue;
 
 
@@ -464,9 +489,8 @@ public partial class DependencyWindow : TabItem
     string Filename;
     PhSymbolProvider SymPrv;
     SxsEntries SxsEntriesCache;
-    ApiSetSchema ApiSetmapCache;
+    ManagedAssemblySearch managedAssemblySearch;
     ModulesCache ProcessedModulesCache;
-    DisplayModuleInfo _SelectedModule;
     bool _DisplayWarning;
 
     public List<string> CustomSearchFolders;
@@ -517,10 +541,10 @@ public partial class DependencyWindow : TabItem
 
         this.SymPrv = new PhSymbolProvider();
         this.RootFolder = Path.GetDirectoryName(this.Filename);
+        FindPe.InvalidateTargetProcessor(Pe);
         this.SxsEntriesCache = SxsManifest.GetSxsEntries(this.Pe);
+        managedAssemblySearch = new ManagedAssemblySearch(Pe.Filepath);
         this.ProcessedModulesCache = new ModulesCache();
-        this.ApiSetmapCache = Phlib.GetApiSetSchema();
-        this._SelectedModule = null;
         this._DisplayWarning = false;
 
         // TODO : Find a way to properly bind commands instead of using this hack
@@ -561,66 +585,21 @@ public partial class DependencyWindow : TabItem
 
     #region TreeConstruction
 
-    private ImportContext ResolveImport(PeImportDll DllImport)
+    private ImportContext ResolveImport(IGrouping<string, PeImportDll> imports, string importerPath)
     {
-        ImportContext ImportModule = new ImportContext();
+        var delayLoad = imports.All(import => import.IsDelayLoad());
+        var (strategy, module) = BinaryCache.ResolveImport(Pe, imports.Key, SxsEntriesCache,
+            CustomSearchFolders, WorkingDirectory, isRequired: !delayLoad, importerPath: importerPath);
+        var context = new ImportContext(imports.Key, strategy, module,
+            delayLoad ? ModuleFlag.DelayLoad : ModuleFlag.NoFlag, importerPath);
+        if (module == null)
+            return context;
 
-        ImportModule.PeFilePath = null;
-        ImportModule.PeProperties = null;
-        ImportModule.ModuleName = DllImport.Name;
-        ImportModule.ApiSetModuleName = null;
-        ImportModule.Flags = 0;
-        if (DllImport.IsDelayLoad())
-        {
-            ImportModule.Flags |= ModuleFlag.DelayLoad;
-        }
+        var exports = module.GetExports();
+        if (imports.Any(descriptor => BinaryCache.LookupImports(descriptor, exports).Any(import => !import.Item2)))
+            context.Flags |= ModuleFlag.MissingImports;
 
-        Tuple<ModuleSearchStrategy, PE> ResolvedModule = BinaryCache.ResolveModule(
-                this.Pe,
-                DllImport.Name,
-                this.SxsEntriesCache,
-                this.CustomSearchFolders,
-                this.WorkingDirectory
-            );
-
-        ImportModule.ModuleLocation = ResolvedModule.Item1;
-        if (ImportModule.ModuleLocation != ModuleSearchStrategy.NOT_FOUND)
-        {
-            ImportModule.PeProperties = ResolvedModule.Item2;
-
-            if (ResolvedModule.Item2 != null)
-            {
-                ImportModule.PeFilePath = ResolvedModule.Item2.Filepath;
-                foreach (var Import in BinaryCache.LookupImports(DllImport, ImportModule.PeFilePath))
-                {
-                    if (!Import.Item2)
-                    {
-                        ImportModule.Flags |= ModuleFlag.MissingImports;
-                        break;
-                    }
-
-                }
-            }
-        }
-        else
-        {
-            ImportModule.Flags |= ModuleFlag.NotFound;
-        }
-
-        // special case for apiset schema
-        ImportModule.IsApiSet = (ImportModule.ModuleLocation == ModuleSearchStrategy.ApiSetSchema);
-        if (ImportModule.IsApiSet)
-        {
-            ImportModule.Flags |= ModuleFlag.ApiSet;
-            ImportModule.ApiSetModuleName = BinaryCache.LookupApiSetLibrary(DllImport.Name);
-
-            if (DllImport.Name.StartsWith("ext-"))
-            {
-                ImportModule.Flags |= ModuleFlag.ApiSetExt;
-            }
-        }
-
-        return ImportModule;
+        return context;
     }
 
     private void TriggerWarningOnAppvIsvImports(string DllImportName)
@@ -652,12 +631,12 @@ public partial class DependencyWindow : TabItem
             return;
         }
 
-        string AppInitRegistryKey =
-            (this.Pe.IsArm32Dll()) ?
-            "SOFTWARE\\WowAA32Node\\Microsoft\\Windows NT\\CurrentVersion\\Windows" :
-            (this.Pe.IsWow64Dll()) ?
-            "SOFTWARE\\Wow6432Node\\Microsoft\\Windows NT\\CurrentVersion\\Windows" :
-            "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Windows";
+        string AppInitRegistryKey = FindPe.GetTargetProcessor(this.Pe) switch
+        {
+            "arm" => @"SOFTWARE\WowAA32Node\Microsoft\Windows NT\CurrentVersion\Windows",
+            "x86" => @"SOFTWARE\Wow6432Node\Microsoft\Windows NT\CurrentVersion\Windows",
+            _ => @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Windows"
+        };
 
         // Opening registry values
         RegistryKey localKey = RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, RegistryView.Registry64);
@@ -675,7 +654,7 @@ public partial class DependencyWindow : TabItem
             Debug.WriteLine("AppInit loading " + AppInitDll);
 
             // Do not process twice the same imported module
-            if (null != PeImports.Find(module => module.Name == AppInitDll))
+            if (PeImports.Exists(module => string.Equals(module.Name, AppInitDll, StringComparison.OrdinalIgnoreCase)))
             {
                 continue;
             }
@@ -685,62 +664,46 @@ public partial class DependencyWindow : TabItem
                 continue;
             }
 
-            ImportContext AppInitImportModule = new ImportContext();
-            AppInitImportModule.PeFilePath = null;
-            AppInitImportModule.PeProperties = null;
-            AppInitImportModule.ModuleName = AppInitDll;
-            AppInitImportModule.ApiSetModuleName = null;
-            AppInitImportModule.Flags = 0;
-            AppInitImportModule.ModuleLocation = ModuleSearchStrategy.AppInitDLL;
-
-
-
-            Tuple<ModuleSearchStrategy, PE> ResolvedAppInitModule = BinaryCache.ResolveModule(
+            var (strategy, module) = BinaryCache.ResolveModule(
                 this.Pe,
                 AppInitDll,
                 this.SxsEntriesCache,
                 this.CustomSearchFolders,
                 this.WorkingDirectory
             );
-            if (ResolvedAppInitModule.Item1 != ModuleSearchStrategy.NOT_FOUND)
-            {
-                AppInitImportModule.PeProperties = ResolvedAppInitModule.Item2;
-                AppInitImportModule.PeFilePath = ResolvedAppInitModule.Item2.Filepath;
-            }
-            else
-            {
-                AppInitImportModule.Flags |= ModuleFlag.NotFound;
-            }
+            if (strategy == ModuleSearchStrategy.ApiSetWithoutHost)
+                continue;
 
-            NewTreeContexts.Add(AppInitDll, AppInitImportModule);
+            NewTreeContexts.Add(AppInitDll, new ImportContext(AppInitDll, ModuleSearchStrategy.AppInitDLL, module));
+        }
+    }
+
+    private static ModuleDefinition ReadManagedModule(FileStream stream)
+    {
+        try
+        {
+            return ModuleDefinition.ReadModule(stream);
+        }
+        catch (BadImageFormatException)
+        {
+            MessageBox.Show($"Cecil could not parse {stream.Name}. CLR imports will be unavailable.",
+                "CLR parsing failed");
+            return null;
         }
     }
 
     private void ProcessClrImports(Dictionary<string, ImportContext> NewTreeContexts, PE AnalyzedPe)
     {
+        using var stream = NativeFile.OpenRead(AnalyzedPe.Filepath);
+        var mainModule = ReadManagedModule(stream);
+        if (mainModule == null)
+            return;
+        using var owner = (IDisposable)mainModule.Assembly ?? mainModule;
 
         List<PeImportDll> PeImports = AnalyzedPe.GetImports();
+        using var resolver = managedAssemblySearch.CreateResolver();
 
-        var resolver = new DefaultAssemblyResolver();
-        resolver.AddSearchDirectory(RootFolder);
-
-        // Parse it via cecil
-        AssemblyDefinition PeAssembly = null;
-        try
-        {
-            PeAssembly = AssemblyDefinition.ReadAssembly(AnalyzedPe.Filepath);
-        }
-        catch (BadImageFormatException)
-        {
-            MessageBoxResult result = MessageBox.Show(
-                    string.Format("Cecil could not correctly parse {0:s}, which can happens on .NET Core executables. CLR imports will be not shown", AnalyzedPe.Filepath),
-                    "CLR parsing fail"
-            );
-
-            return;
-        }
-
-        foreach (var module in PeAssembly.Modules)
+        foreach (var module in mainModule.Assembly?.Modules ?? [mainModule])
         {
             // Process CLR referenced assemblies
             foreach (var assembly in module.AssemblyReferences)
@@ -752,60 +715,28 @@ public partial class DependencyWindow : TabItem
                 }
                 catch (AssemblyResolutionException)
                 {
-                    ImportContext AppInitImportModule = new ImportContext();
-                    AppInitImportModule.PeFilePath = null;
-                    AppInitImportModule.PeProperties = null;
-                    AppInitImportModule.ModuleName = Path.GetFileName(assembly.Name);
-                    AppInitImportModule.ApiSetModuleName = null;
-                    AppInitImportModule.Flags = ModuleFlag.ClrReference;
-                    AppInitImportModule.ModuleLocation = ModuleSearchStrategy.ClrAssembly;
-                    AppInitImportModule.Flags |= ModuleFlag.NotFound;
-
-                    if (!NewTreeContexts.ContainsKey(AppInitImportModule.ModuleName))
-                    {
-                        NewTreeContexts.Add(AppInitImportModule.ModuleName, AppInitImportModule);
-                    }
+                    string name = Path.GetFileName(assembly.Name);
+                    if (!NewTreeContexts.ContainsKey(name))
+                        NewTreeContexts.Add(name, new ImportContext(name, ModuleSearchStrategy.ClrAssembly, null, ModuleFlag.ClrReference));
 
                     continue;
                 }
 
                 foreach (var AssemblyModule in definition.Modules)
                 {
-                    Debug.WriteLine("Referenced Assembling loading " + AssemblyModule.Name + " : " + AssemblyModule.FileName);
+                    string path = FindPe.GetClrAssemblyPath(Pe, AssemblyModule.FileName);
+                    string name = Path.GetFileName(path);
+                    Debug.WriteLine("Referenced assembly loading " + AssemblyModule.Name + " : " + path);
 
                     // Do not process twice the same imported module
-                    if (null != PeImports.Find(mod => mod.Name == Path.GetFileName(AssemblyModule.FileName)))
+                    if (NewTreeContexts.ContainsKey(name) ||
+                        PeImports.Exists(mod => string.Equals(mod.Name, name, StringComparison.OrdinalIgnoreCase)))
                     {
                         continue;
                     }
 
-                    ImportContext AppInitImportModule = new ImportContext();
-                    AppInitImportModule.PeFilePath = null;
-                    AppInitImportModule.PeProperties = null;
-                    AppInitImportModule.ModuleName = Path.GetFileName(AssemblyModule.FileName);
-                    AppInitImportModule.ApiSetModuleName = null;
-                    AppInitImportModule.Flags = ModuleFlag.ClrReference;
-                    AppInitImportModule.ModuleLocation = ModuleSearchStrategy.ClrAssembly;
-
-                    Tuple<ModuleSearchStrategy, PE> ResolvedAppInitModule = BinaryCache.ResolveModule(
-                        this.Pe,
-                        AssemblyModule.FileName,
-                        this.WorkingDirectory
-                    );
-                    if (ResolvedAppInitModule.Item1 != ModuleSearchStrategy.NOT_FOUND)
-                    {
-                        AppInitImportModule.PeProperties = ResolvedAppInitModule.Item2;
-                        AppInitImportModule.PeFilePath = ResolvedAppInitModule.Item2.Filepath;
-                    }
-                    else
-                    {
-                        AppInitImportModule.Flags |= ModuleFlag.NotFound;
-                    }
-
-                    if (!NewTreeContexts.ContainsKey(AppInitImportModule.ModuleName))
-                    {
-                        NewTreeContexts.Add(AppInitImportModule.ModuleName, AppInitImportModule);
-                    }
+                    var (_, resolved) = BinaryCache.ResolveModule(Pe, path, WorkingDirectory);
+                    NewTreeContexts.Add(name, new ImportContext(name, ModuleSearchStrategy.ClrAssembly, resolved, ModuleFlag.ClrReference));
                 }
 
             }
@@ -813,8 +744,7 @@ public partial class DependencyWindow : TabItem
             // Process unmanaged dlls for native calls
             foreach (var UnmanagedModule in module.ModuleReferences)
             {
-                // some clr dll have a reference to an "empty" dll
-                if (UnmanagedModule.Name.Length == 0)
+                if (!FindPe.IsExternalModuleReference(mainModule.Assembly?.Name.Name, UnmanagedModule.Name))
                 {
                     continue;
                 }
@@ -822,38 +752,27 @@ public partial class DependencyWindow : TabItem
                 Debug.WriteLine("Referenced module loading " + UnmanagedModule.Name);
 
                 // Do not process twice the same imported module
-                if (null != PeImports.Find(m => m.Name == UnmanagedModule.Name))
+                if (NewTreeContexts.ContainsKey(UnmanagedModule.Name) ||
+                    PeImports.Exists(m => string.Equals(m.Name, UnmanagedModule.Name, StringComparison.OrdinalIgnoreCase)))
                 {
                     continue;
                 }
 
-
-
-                ImportContext AppInitImportModule = new ImportContext();
-                AppInitImportModule.PeFilePath = null;
-                AppInitImportModule.PeProperties = null;
-                AppInitImportModule.ModuleName = UnmanagedModule.Name;
-                AppInitImportModule.ApiSetModuleName = null;
-                AppInitImportModule.Flags = ModuleFlag.ClrReference;
-                AppInitImportModule.ModuleLocation = ModuleSearchStrategy.ClrAssembly;
-
-                Tuple<ModuleSearchStrategy, PE> ResolvedAppInitModule = BinaryCache.ResolveModule(
+                var (strategy, resolved) = BinaryCache.ResolveImport(
                     this.Pe,
                     UnmanagedModule.Name,
                     this.SxsEntriesCache,
                     this.CustomSearchFolders,
-                    this.WorkingDirectory
+                    this.WorkingDirectory,
+                    isRequired: false,
+                    declaringAssembly: AnalyzedPe
                 );
-                if (ResolvedAppInitModule.Item1 != ModuleSearchStrategy.NOT_FOUND)
-                {
-                    AppInitImportModule.PeProperties = ResolvedAppInitModule.Item2;
-                    AppInitImportModule.PeFilePath = ResolvedAppInitModule.Item2.Filepath;
-                }
+                if (strategy == ModuleSearchStrategy.ApiSetWithoutHost)
+                    continue;
 
-                if (!NewTreeContexts.ContainsKey(AppInitImportModule.ModuleName))
-                {
-                    NewTreeContexts.Add(AppInitImportModule.ModuleName, AppInitImportModule);
-                }
+                NewTreeContexts.Add(UnmanagedModule.Name, new ImportContext(UnmanagedModule.Name,
+                    strategy == ModuleSearchStrategy.ApiSetSchema ? strategy : ModuleSearchStrategy.ClrAssembly,
+                    resolved, ModuleFlag.ClrReference, AnalyzedPe.Filepath));
             }
         }
     }
@@ -868,21 +787,17 @@ public partial class DependencyWindow : TabItem
     {
         List<PeImportDll> PeImports = newPe.GetImports();
 
-        foreach (PeImportDll DllImport in PeImports)
+        // A DLL can have multiple descriptors with different casing and distinct symbols.
+        foreach (var imports in PeImports.GroupBy(import => import.Name, StringComparer.OrdinalIgnoreCase))
         {
-            // Ignore already processed imports
-            if (NewTreeContexts.ContainsKey(DllImport.Name))
-            {
+            ImportContext ImportModule = ResolveImport(imports, newPe.Filepath);
+            if (ImportModule.ModuleLocation == ModuleSearchStrategy.ApiSetWithoutHost)
                 continue;
-            }
-
-            // Find Dll in "paths"
-            ImportContext ImportModule = ResolveImport(DllImport);
 
             // add warning for appv isv applications
-            TriggerWarningOnAppvIsvImports(DllImport.Name);
+            TriggerWarningOnAppvIsvImports(imports.Key);
 
-            NewTreeContexts.Add(DllImport.Name, ImportModule);
+            NewTreeContexts.Add(imports.Key, ImportModule);
 
             // AppInitDlls are triggered by user32.dll, so if the binary does not import user32.dll they are not loaded.
             ProcessAppInitDlls(NewTreeContexts, newPe, ImportModule);
@@ -897,22 +812,14 @@ public partial class DependencyWindow : TabItem
         }
     }
 
-    private class BacklogImport : Tuple<ModuleTreeViewItem, string>
-    {
-        public BacklogImport(ModuleTreeViewItem Node, string Filepath)
-        : base(Node, Filepath)
-        {
-        }
-    }
-
-    private void ConstructDependencyTree(ModuleTreeViewItem RootNode, string FilePath, int RecursionLevel = 0)
+    private void ConstructDependencyTree(ModuleTreeViewItem RootNode, int RecursionLevel = 0)
     {
         if (RootNode.IsRecursive())
         {
             return;
         }
 
-        PE CurrentPE = (Application.Current as App).LoadBinary(FilePath);
+        PE CurrentPE = (Application.Current as App).LoadBinary(RootNode.ModuleFilePath);
 
         if (null == CurrentPE)
         {
@@ -925,7 +832,7 @@ public partial class DependencyWindow : TabItem
     private void ConstructDependencyTree(ModuleTreeViewItem RootNode, PE CurrentPE, int RecursionLevel = 0)
     {
         // "Closured" variables (it 's a scope hack really).
-        Dictionary<string, ImportContext> NewTreeContexts = new Dictionary<string, ImportContext>();
+        Dictionary<string, ImportContext> NewTreeContexts = new(StringComparer.OrdinalIgnoreCase);
 
         BackgroundWorker bw = new BackgroundWorker();
         bw.WorkerReportsProgress = true; // useless here for now
@@ -942,8 +849,7 @@ public partial class DependencyWindow : TabItem
         bw.RunWorkerCompleted += (sender, e) =>
         {
             TreeBuildingBehaviour.DependencyTreeBehaviour SettingTreeBehaviour = Dependencies.TreeBuildingBehaviour.GetGlobalBehaviour();
-            List<ModuleTreeViewItem> PeWithDummyEntries = new List<ModuleTreeViewItem>();
-            List<BacklogImport> PEProcessingBacklog = new List<BacklogImport>();
+            List<ModuleTreeViewItem> PEProcessingBacklog = [];
 
             // Important !
             //
@@ -958,7 +864,6 @@ public partial class DependencyWindow : TabItem
                 childTreeNodeContext.IsDummy = false;
 
                 string ModuleName = NewTreeContext.ModuleName;
-                string ModuleFilePath = NewTreeContext.PeFilePath;
                 ModuleCacheKey ModuleKey = new ModuleCacheKey(NewTreeContext);
 
                 // Newly seen modules
@@ -983,28 +888,17 @@ public partial class DependencyWindow : TabItem
                             var ApiSetContractModule = new DisplayModuleInfo(NewTreeContext.ApiSetModuleName, NewTreeContext.PeProperties, NewTreeContext.ModuleLocation, NewTreeContext.Flags);
                             module = new ApiSetModuleInfo(NewTreeContext.ModuleName, ref ApiSetContractModule);
 
-                            if (SettingTreeBehaviour == TreeBuildingBehaviour.DependencyTreeBehaviour.Recursive)
-                            {
-                                PEProcessingBacklog.Add(new BacklogImport(childTreeNode, ApiSetContractModule.ModuleName));
-                            }
                         }
                         else
                         {
                             module = new DisplayModuleInfo(NewTreeContext.ModuleName, NewTreeContext.PeProperties, NewTreeContext.ModuleLocation, NewTreeContext.Flags);
+                        }
 
-                            switch (SettingTreeBehaviour)
-                            {
-                                case TreeBuildingBehaviour.DependencyTreeBehaviour.RecursiveOnlyOnDirectImports:
-                                    if ((NewTreeContext.Flags & ModuleFlag.DelayLoad) == 0)
-                                    {
-                                        PEProcessingBacklog.Add(new BacklogImport(childTreeNode, module.ModuleName));
-                                    }
-                                    break;
-
-                                case TreeBuildingBehaviour.DependencyTreeBehaviour.Recursive:
-                                    PEProcessingBacklog.Add(new BacklogImport(childTreeNode, module.ModuleName));
-                                    break;
-                            }
+                        if (SettingTreeBehaviour == TreeBuildingBehaviour.DependencyTreeBehaviour.Recursive ||
+                            (SettingTreeBehaviour == TreeBuildingBehaviour.DependencyTreeBehaviour.RecursiveOnlyOnDirectImports &&
+                             !NewTreeContext.IsApiSet && (NewTreeContext.Flags & ModuleFlag.DelayLoad) == 0))
+                        {
+                            PEProcessingBacklog.Add(childTreeNode);
                         }
                     }
 
@@ -1059,12 +953,14 @@ public partial class DependencyWindow : TabItem
             {
                 foreach (var ImportNode in PEProcessingBacklog)
                 {
-                    ConstructDependencyTree(ImportNode.Item1, ImportNode.Item2, RecursionLevel + 1); // warning : recursive call
+                    ConstructDependencyTree(ImportNode, RecursionLevel + 1);
                 }
             }
 
 
-            (Application.Current as App).StatusBarMessage = CurrentPE.Filepath + " Loaded successfully.";
+            (Application.Current as App).StatusBarMessage = e.Error == null
+                ? CurrentPE.Filepath + " Loaded successfully."
+                : $"Failed to analyze {CurrentPE.Filepath}. {e.Error.Message}";
         };
 
         bw.RunWorkerAsync();
@@ -1091,9 +987,7 @@ public partial class DependencyWindow : TabItem
         }
 
         NeedDummyPeNode.Items.Clear();
-        string Filepath = NeedDummyPeNode.ModuleFilePath;
-
-        ConstructDependencyTree(NeedDummyPeNode, Filepath);
+        ConstructDependencyTree(NeedDummyPeNode);
     }
 
     #endregion TreeConstruction
@@ -1171,13 +1065,14 @@ public partial class DependencyWindow : TabItem
         {
             if (Parent == null) // root module
             {
-                this.ImportList.SetRootImports(SelectedModule.Imports, SymPrv, this);
+                this.ImportList.SetRootImports(SelectedModule, SymPrv, this);
             }
             else
             {
                 // Imports from the same dll are not necessarly sequential (see: HDDGuru\RawCopy.exe)
-                var machingImports = Parent.Imports.FindAll(imp => imp.Name == SelectedModule._Name);
-                this.ImportList.SetImports(SelectedModule.Filepath, SelectedModule.Exports, machingImports, SymPrv, this);
+                var matchingImports = Parent.Imports.FindAll(imp =>
+                    string.Equals(imp.Name, SelectedModule._Name, StringComparison.OrdinalIgnoreCase));
+                this.ImportList.SetImports(SelectedModule.Filepath, SelectedModule.Exports, matchingImports, SymPrv, this);
             }
             this.ImportList.ResetAutoSortProperty();
 
@@ -1186,27 +1081,25 @@ public partial class DependencyWindow : TabItem
         }
     }
 
-    public PE LoadImport(string ModuleName, DisplayModuleInfo CurrentModule = null, bool DelayLoad = false)
+    public (ModuleSearchStrategy, PE) LoadImport(string ModuleName, DisplayModuleInfo CurrentModule = null, bool DelayLoad = false)
     {
-        if (CurrentModule == null)
-        {
-            CurrentModule = this._SelectedModule;
-        }
-
-        Tuple<ModuleSearchStrategy, PE> ResolvedModule = BinaryCache.ResolveModule(
+        string importerPath = CurrentModule?.Filepath ?? Pe.Filepath;
+        var ResolvedModule = BinaryCache.ResolveImport(
             this.Pe,
             ModuleName,
             this.SxsEntriesCache,
             this.CustomSearchFolders,
-            this.WorkingDirectory
+            this.WorkingDirectory,
+            isRequired: !DelayLoad,
+            importerPath: importerPath
         );
 
-        string ModuleFilepath = (ResolvedModule.Item2 != null) ? ResolvedModule.Item2.Filepath : null;
+        string ModuleFilepath = ResolvedModule.Item2?.Filepath;
 
-        // Not found module, returning PE without update module list
+        // Let the import list distinguish a missing DLL from a contract with no host.
         if (ModuleFilepath == null)
         {
-            return ResolvedModule.Item2;
+            return ResolvedModule;
         }
 
         ModuleFlag ModuleFlags = ModuleFlag.NoFlag;
@@ -1222,7 +1115,7 @@ public partial class DependencyWindow : TabItem
             if (ResolvedModule.Item1 == ModuleSearchStrategy.ApiSetSchema)
             {
                 var ApiSetContractModule = new DisplayModuleInfo(
-                    BinaryCache.LookupApiSetLibrary(ModuleName),
+                    BinaryCache.LookupApiSetLibrary(ModuleName, importerPath),
                     ResolvedModule.Item2,
                     ResolvedModule.Item1,
                     ModuleFlags
@@ -1245,7 +1138,7 @@ public partial class DependencyWindow : TabItem
             this.ModulesList.AddModule(module);
         }
 
-        return ResolvedModule.Item2;
+        return ResolvedModule;
     }
 
 

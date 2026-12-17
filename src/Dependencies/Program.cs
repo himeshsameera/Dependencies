@@ -266,24 +266,39 @@ public class RethrownException : Exception
 }
 
 
+internal static class ManagedReferences
+{
+    public static List<T> Read<T>(PE pe, Func<ModuleDefinition, IEnumerable<T>> getReferences)
+    {
+        if (!pe.LoadSuccessful || !pe.IsClrDll())
+            return [];
+
+        try
+        {
+            using var stream = NativeFile.OpenRead(pe.Filepath);
+            // A standalone netmodule has CLR metadata but no assembly manifest.
+            var module = ModuleDefinition.ReadModule(stream);
+            using var owner = (IDisposable)module.Assembly ?? module;
+            return (module.Assembly?.Modules ?? [module]).SelectMany(getReferences).ToList();
+        }
+        catch (BadImageFormatException)
+        {
+            return [];
+        }
+    }
+
+    public static List<ModuleReference> ReadModuleImports(PE pe) =>
+        Read(pe, module => module.ModuleReferences.Where(reference =>
+            FindPe.IsExternalModuleReference(module.Assembly?.Name.Name, reference.Name)));
+}
+
 internal class PEModuleReferences : IPrettyPrintable
 {
     public PEModuleReferences(PE _Application)
     {
         Application = _Application;
-
-        try
-        {
-            var PeAssembly = AssemblyDefinition.ReadAssembly(Application.Filepath);
-
-            ModuleReferences = PeAssembly.Modules.SelectMany(m => m.ModuleReferences)
-                .Where(mr => mr.Name.Length > 0);
-        }
-        catch (BadImageFormatException)
-        {
-
-        }
-
+        ModuleReferences = ManagedReferences.Read(Application, module =>
+            module.ModuleReferences.Where(reference => reference.Name.Length > 0));
     }
 
     public void PrettyPrint()
@@ -300,7 +315,7 @@ internal class PEModuleReferences : IPrettyPrintable
 
     private PE Application;
 
-    public IEnumerable<ModuleReference> ModuleReferences { get; private set; } = new List<ModuleReference>();
+    public IEnumerable<ModuleReference> ModuleReferences { get; }
 }
 
 internal class PEAssemblyReferences : IPrettyPrintable
@@ -309,24 +324,14 @@ internal class PEAssemblyReferences : IPrettyPrintable
     {
         Application = _Application;
 
-        try
-        {
-            var PeAssembly = AssemblyDefinition.ReadAssembly(Application.Filepath);
-
-            Resolver = new DefaultAssemblyResolver();
-            Resolver.AddSearchDirectory(Path.GetDirectoryName(_Application.Filepath));
-
-            AssemblyReferences = PeAssembly.Modules.SelectMany(m => m.AssemblyReferences);
-        }
-        catch (BadImageFormatException)
-        {
-        }
+        AssemblyReferences = ManagedReferences.Read(Application, module => module.AssemblyReferences);
     }
 
     public void PrettyPrint()
     {
         Console.WriteLine("[-] Assembly references listing for file : {0}", Application.Filepath);
 
+        using var Resolver = new ManagedAssemblySearch(Application.Filepath).CreateResolver();
         foreach (AssemblyNameReference assemblyReference in AssemblyReferences)
         {
             AssemblyDefinition definition;
@@ -347,254 +352,52 @@ internal class PEAssemblyReferences : IPrettyPrintable
     }
 
     private PE Application;
-    private DefaultAssemblyResolver Resolver;
 
-    public IEnumerable<AssemblyNameReference> AssemblyReferences { get; private set; } =
-        new List<AssemblyNameReference>();
+    public IEnumerable<AssemblyNameReference> AssemblyReferences { get; }
 }
 
-class ImportDll
+class PeDependencyItem
 {
-    public string Name { get; private set; }
+    public readonly string ModuleName;
+    public readonly string Filepath;
+    public readonly ModuleSearchStrategy SearchStrategy;
+    public List<PeDependencyItem> Dependencies { get; } = [];
 
-    public static ImportDll From(PeImportDll i)
+    internal PeDependencyItem Parent { get; }
+    internal int Depth { get; }
+
+    public PeDependencyItem(ModuleCacheKey key, ModuleSearchStrategy strategy, PeDependencyItem parent = null)
     {
-        return new ImportDll
-        {
-            Name = i.Name
-        };
+        ModuleName = key.Item1;
+        Filepath = key.Item2;
+        SearchStrategy = strategy;
+        Parent = parent;
+        Depth = parent == null ? 0 : parent.Depth + 1;
     }
-    public static ImportDll From(ModuleReference m)
+
+    public void PrettyPrint(int level = 0)
     {
-        return new ImportDll
-        {
-            Name = m.Name
-        };
+        string tabs = string.Concat(Enumerable.Repeat("|  ", level));
+        Console.WriteLine($"{tabs}├ {ModuleName} ({SearchStrategy}) : {Filepath} ");
+        foreach (var dependency in Dependencies)
+            dependency.PrettyPrint(level + 1);
     }
 }
 
-class PeDependencyItem : IPrettyPrintable
+sealed class ModuleCacheKey : Tuple<string, string>
 {
+    private static readonly StringComparer Comparer = StringComparer.OrdinalIgnoreCase;
 
-    public PeDependencyItem(PeDependencies _Root, string _ModuleName, string ModuleFilepath, ModuleSearchStrategy Strategy, int Level)
-    {
-        Action action = () =>
-        {
-            Root = _Root;
-            ModuleName = _ModuleName;
-
-
-            Imports = new List<ImportDll>();
-            Filepath = ModuleFilepath;
-            SearchStrategy = Strategy;
-            RecursionLevel = Level;
-
-            DependenciesResolved = false;
-            FullDependencies = new List<PeDependencyItem>();
-            ResolvedImports = new List<PeDependencyItem>();
-            ModuleReferences = new List<ImportDll>();
-            AssemblyReferences = new List<AssemblyNameReference>();
-        };
-
-        SafeExecutor(action);
-    }
-
-    public void LoadPe()
-    {
-        Action action = () =>
-        {
-            if (Filepath != null)
-            {
-                PE Module = BinaryCache.LoadPe(Filepath);
-                Imports = Module.GetImports().Select(i => ImportDll.From(i)).ToList();
-
-                try
-                {
-                    var PeAssembly = AssemblyDefinition.ReadAssembly(Filepath);
-
-                    ModuleReferences = PeAssembly.Modules.SelectMany(m => m.ModuleReferences).Where(mr => mr.Name.Length > 0).Select(m => ImportDll.From(m)).ToList();
-                    AssemblyReferences = PeAssembly.Modules.SelectMany(m => m.AssemblyReferences).ToList();
-                }
-                catch (BadImageFormatException)
-                {
-                }
-            }
-            else
-            {
-                //Module = null;
-            }
-        };
-
-        SafeExecutor(action);
-    }
-
-    public void ResolveDependencies()
-    {
-        Action action = () =>
-        {
-            if (DependenciesResolved)
-            {
-                return;
-            }
-
-            List<PeDependencyItem> NewDependencies = new List<PeDependencyItem>();
-
-            foreach (ImportDll DllImport in Imports.Concat(ModuleReferences))
-            {
-                string ModuleFilepath = null;
-                ModuleSearchStrategy Strategy;
-
-
-                // Find Dll in "paths"
-                Tuple<ModuleSearchStrategy, PE> ResolvedModule = Root.ResolveModule(DllImport.Name);
-                Strategy = ResolvedModule.Item1;
-
-                if (Strategy != ModuleSearchStrategy.NOT_FOUND)
-                {
-                    ModuleFilepath = ResolvedModule.Item2?.Filepath;
-                }
-
-
-
-                bool IsAlreadyCached = Root.isModuleCached(DllImport.Name, ModuleFilepath);
-                PeDependencyItem DependencyItem = Root.GetModuleItem(DllImport.Name, ModuleFilepath, Strategy, RecursionLevel + 1);
-
-                // do not add twice the same imported module
-                if (ResolvedImports.Find(ri => ri.ModuleName == DllImport.Name) == null)
-                {
-                    ResolvedImports.Add(DependencyItem);
-                }
-
-                // Do not process twice a dependency. It will be displayed only once
-                if (!IsAlreadyCached)
-                {
-                    Debug.WriteLine("[{0:d}] [{1:s}] Adding dep {2:s}", RecursionLevel, ModuleName, ModuleFilepath);
-                    NewDependencies.Add(DependencyItem);
-                }
-
-                FullDependencies.Add(DependencyItem);
-
-            }
-
-            DependenciesResolved = true;
-            if ((Root.MaxRecursion > 0) && ((RecursionLevel + 1) >= Root.MaxRecursion))
-            {
-                return;
-            }
-
-
-            // Recursively resolve dependencies
-            foreach (var Dep in NewDependencies)
-            {
-                Dep.LoadPe();
-                Dep.ResolveDependencies();
-            }
-        };
-
-        SafeExecutor(action);
-    }
-
-    public bool IsNewModule()
-    {
-        return Root.VisitModule(this.ModuleName, this.Filepath);
-    }
-
-    public void PrettyPrint()
-    {
-        string Tabs = string.Concat(Enumerable.Repeat("|  ", RecursionLevel));
-        Console.WriteLine("{0:s}├ {1:s} ({2:s}) : {3:s} ", Tabs, ModuleName, SearchStrategy.ToString(), Filepath);
-
-        foreach (var Dep in ResolvedImports)
-        {
-            bool NeverSeenModule = Dep.IsNewModule();
-            Dep.RecursionLevel = RecursionLevel + 1;
-
-            if (NeverSeenModule)
-            {
-                Dep.PrettyPrint();
-            }
-            else
-            {
-                Dep.BasicPrettyPrint();
-            }
-
-        }
-    }
-
-    public void BasicPrettyPrint(int? OverrideRecursionLevel = null)
-    {
-        int localRecursionLevel = RecursionLevel;
-        if (OverrideRecursionLevel != null)
-        {
-            localRecursionLevel = (int)OverrideRecursionLevel;
-        }
-
-        string Tabs = string.Concat(Enumerable.Repeat("|  ", localRecursionLevel));
-        Console.WriteLine("{0:s}├ {1:s} ({2:s}) : {3:s} ", Tabs, ModuleName, SearchStrategy.ToString(), Filepath);
-    }
-
-    private void SafeExecutor(Action action)
-    {
-        SafeExecutor(() => { action(); return 0; });
-    }
-
-    private T SafeExecutor<T>(Func<T> action)
-    {
-        try
-        {
-            return action();
-        }
-        catch (RethrownException rex)
-        {
-            Console.Error.WriteLine(" - \"{0:s}\"", Filepath);
-            throw rex;
-        }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine($"[!] Unhandled exception occurred while processing \"{Filepath}\" (level {RecursionLevel})");
-            Console.Error.WriteLine("Stacktrace:\n{0:s}\n", ex.StackTrace);
-            Console.Error.WriteLine("Modules backtrace:");
-            throw new RethrownException(ex);
-        }
-        finally
-        {
-            //
-
-        }
-
-        // return default(T);
-    }
-
-    // Json exportable
-    public string ModuleName;
-    public string Filepath;
-    public ModuleSearchStrategy SearchStrategy;
-    public List<PeDependencyItem> Dependencies
-    {
-
-        get { return IsNewModule() ? FullDependencies : new List<PeDependencyItem>(); }
-    }
-
-
-    // not Json exportable
-    protected List<PeDependencyItem> FullDependencies;
-    protected List<PeDependencyItem> ResolvedImports;
-    protected List<ImportDll> Imports;
-    protected List<AssemblyNameReference> AssemblyReferences;
-    protected List<ImportDll> ModuleReferences;
-    protected PeDependencies Root;
-    protected int RecursionLevel;
-
-    private bool DependenciesResolved;
-}
-
-
-class ModuleCacheKey : Tuple<string, string>
-{
     public ModuleCacheKey(string Name, string Filepath)
-    : base(Name, Filepath)
+    : base(Name, Filepath == null ? null : Path.GetFullPath(Filepath))
     {
     }
+
+    public override bool Equals(object obj) =>
+        obj is ModuleCacheKey other && Comparer.Equals(Item1, other.Item1) && Comparer.Equals(Item2, other.Item2);
+
+    public override int GetHashCode() =>
+        (Comparer.GetHashCode(Item1), Comparer.GetHashCode(Item2 ?? string.Empty)).GetHashCode();
 }
 
 class ModuleEntries : Dictionary<ModuleCacheKey, PeDependencyItem>, IPrettyPrintable
@@ -611,87 +414,98 @@ class ModuleEntries : Dictionary<ModuleCacheKey, PeDependencyItem>, IPrettyPrint
 
 class PeDependencies : IPrettyPrintable
 {
-    public PeDependencies(PE Application, int recursion_depth)
+    public readonly PeDependencyItem Root;
+    public readonly int MaxRecursion;
+    public ModuleEntries GetModules { get; } = new();
+
+    private readonly PE rootPe;
+    private readonly SxsEntries sxsEntries;
+    private readonly Queue<PeDependencyItem> pending = new();
+    private readonly HashSet<string> expandedPaths = new(StringComparer.OrdinalIgnoreCase);
+
+    public PeDependencies(PE application, int recursionDepth)
     {
-        string RootFilename = Path.GetFileName(Application.Filepath);
+        rootPe = application;
+        sxsEntries = SxsManifest.GetSxsEntries(application);
+        MaxRecursion = recursionDepth;
 
-        RootPe = Application;
-        SxsEntriesCache = SxsManifest.GetSxsEntries(RootPe);
-        ModulesCache = new ModuleEntries();
-        MaxRecursion = recursion_depth;
-
-        ModulesVisited = new Dictionary<ModuleCacheKey, bool>();
-
-        Root = GetModuleItem(RootFilename, Application.Filepath, ModuleSearchStrategy.ROOT, 0);
-        Root.LoadPe();
-        Root.ResolveDependencies();
-    }
-
-    public Tuple<ModuleSearchStrategy, PE> ResolveModule(string ModuleName)
-    {
-        return BinaryCache.ResolveModule(
-            RootPe,
-            ModuleName /*DllImport.Name*/
-        );
-    }
-
-    public bool isModuleCached(string ModuleName, string ModuleFilepath)
-    {
-        // Do not process twice the same item
-        ModuleCacheKey ModuleKey = new ModuleCacheKey(ModuleName, ModuleFilepath);
-        return ModulesCache.ContainsKey(ModuleKey);
-    }
-
-    public PeDependencyItem GetModuleItem(string ModuleName, string ModuleFilepath, ModuleSearchStrategy SearchStrategy, int RecursionLevel)
-    {
-        // Do not process twice the same item
-        ModuleCacheKey ModuleKey = new ModuleCacheKey(ModuleName, ModuleFilepath);
-        if (!ModulesCache.ContainsKey(ModuleKey))
+        // Breadth-first discovery gives each file its shortest path before applying the depth limit.
+        var rootKey = new ModuleCacheKey(Path.GetFileName(application.Filepath), application.Filepath);
+        Root = AddModule(rootKey, ModuleSearchStrategy.ROOT, null);
+        while (pending.Count > 0)
         {
-            ModulesCache[ModuleKey] = new PeDependencyItem(this, ModuleName, ModuleFilepath, SearchStrategy, RecursionLevel);
+            var item = pending.Dequeue();
+            try
+            {
+                ResolveDirectImports(item);
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"[!] Unhandled exception occurred while processing \"{item.Filepath}\" (level {item.Depth})");
+                Console.Error.WriteLine("Stacktrace:\n{0:s}\n", ex.StackTrace);
+                Console.Error.WriteLine("Modules backtrace:");
+                for (var parent = item.Parent; parent != null; parent = parent.Parent)
+                    Console.Error.WriteLine(" - \"{0:s}\"", parent.Filepath);
+                throw new RethrownException(ex);
+            }
+        }
+    }
+
+    private PeDependencyItem AddModule(ModuleCacheKey key, ModuleSearchStrategy strategy, PeDependencyItem parent)
+    {
+        if (GetModules.TryGetValue(key, out var existing))
+            return existing;
+
+        // Keep the module list and repeated references as leaves. Only the first occurrence
+        // of a file gets children, even when several API-set contracts share the same host.
+        var reference = new PeDependencyItem(key, strategy);
+        GetModules.Add(key, reference);
+        if (reference.Filepath == null ||
+            (MaxRecursion > 0 && parent != null && parent.Depth + 1 >= MaxRecursion) ||
+            !expandedPaths.Add(reference.Filepath))
+            return reference;
+
+        var branch = new PeDependencyItem(key, strategy, parent);
+        pending.Enqueue(branch);
+        return branch;
+    }
+
+    private void ResolveDirectImports(PeDependencyItem item)
+    {
+        PE module = BinaryCache.LoadPe(item.Filepath);
+        if (module == null)
+            return;
+
+        HashSet<ModuleCacheKey> imports = [];
+        try
+        {
+            foreach (var import in module.GetImports())
+                AddImport(import.Name, isRequired: !import.IsDelayLoad());
+
+            foreach (var reference in ManagedReferences.ReadModuleImports(module))
+                AddImport(reference.Name, isRequired: false, declaringAssembly: module);
+        }
+        finally
+        {
+            BinaryCache.ReleasePe(module);
         }
 
-        return ModulesCache[ModuleKey];
-    }
-
-    public void PrettyPrint()
-    {
-        ModulesVisited = new Dictionary<ModuleCacheKey, bool>();
-        Root.PrettyPrint();
-    }
-
-    public bool VisitModule(string ModuleName, string ModuleFilepath)
-    {
-        //ModuleCacheKey ModuleKey = new ModuleCacheKey(ModuleName, ModuleFilepath);
-        ModuleCacheKey ModuleKey = new ModuleCacheKey("", ModuleFilepath);
-
-        // do not visit recursively the same node (in order to prevent stack overflow)
-        if (ModulesVisited.ContainsKey(ModuleKey))
+        void AddImport(string name, bool isRequired, PE declaringAssembly = null)
         {
-            return false;
+            var (strategy, resolved) = BinaryCache.ResolveImport(rootPe, name, sxsEntries, [],
+                Path.GetDirectoryName(rootPe.Filepath), isRequired, declaringAssembly, item.Filepath);
+            if (strategy == ModuleSearchStrategy.ApiSetWithoutHost)
+                return;
+
+            var key = new ModuleCacheKey(name, resolved?.Filepath);
+            BinaryCache.ReleasePe(resolved);
+            if (imports.Add(key))
+                item.Dependencies.Add(AddModule(key, strategy, item));
         }
-
-        ModulesVisited[ModuleKey] = true;
-        return true;
     }
 
-
-
-    public ModuleEntries GetModules
-    {
-        get { return ModulesCache; }
-    }
-
-    public PeDependencyItem Root;
-    public int MaxRecursion;
-
-    private PE RootPe;
-    private SxsEntries SxsEntriesCache;
-    private ModuleEntries ModulesCache;
-    private Dictionary<ModuleCacheKey, bool> ModulesVisited;
+    public void PrettyPrint() => Root.PrettyPrint();
 }
-
-
 
 class Program
 {
@@ -871,7 +685,8 @@ Options :
             return;
         }
 
-        BinaryCache.InitializeBinaryCache(use_bin_cache);
+        // No CLI command displays checksum validity. Avoid scanning every byte on each import probe.
+        BinaryCache.InitializeBinaryCache(use_bin_cache, verifyChecksums: false);
 
         if (eps.Count == 0)
         {
@@ -891,7 +706,7 @@ Options :
 
         Debug.WriteLine("[-] Loading file {0:s} ", FileName);
         PE Pe = new PE(FileName);
-        if (!Pe.Load())
+        if (!Pe.Load(verifyChecksum: false))
         {
             Console.Error.WriteLine("[x] Could not load file {0:s} as a PE", FileName);
             return;
