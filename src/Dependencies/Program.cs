@@ -7,7 +7,6 @@ using System.Xml.Linq;
 using Mono.Options;
 using Newtonsoft.Json;
 using Dependencies.ClrPh;
-using Mono.Cecil;
 
 namespace Dependencies;
 
@@ -159,36 +158,29 @@ sealed class SxsDependencies(PeSnapshot image) : IPrettyPrintable
 
 sealed class PEModuleReferences(PeSnapshot image) : IPrettyPrintable
 {
-    public IEnumerable<ModuleReference> ModuleReferences { get; } =
-        image.ModuleReferences.Where(reference => reference.Name.Length > 0);
+    public IReadOnlyList<string> ModuleReferences { get; } = image.ModuleReferences;
 
     public void PrettyPrint()
     {
         Console.WriteLine($"[-] Module references listing for file : {image.Filepath}");
-        foreach (var reference in ModuleReferences)
-            Console.WriteLine($"-{reference.Name}");
+        foreach (string name in ModuleReferences)
+            Console.WriteLine($"-{name}");
         Console.WriteLine("[-] Import listing done");
     }
 }
 
-sealed class PEAssemblyReferences(PeSnapshot image) : IPrettyPrintable
+sealed class PEAssemblyReferences(BinaryCache cache, PeSnapshot image) : IPrettyPrintable
 {
-    public IEnumerable<AssemblyNameReference> AssemblyReferences { get; } = image.AssemblyReferences;
+    public IReadOnlyList<ManagedAssemblyReference> AssemblyReferences { get; } = image.AssemblyReferences;
 
     public void PrettyPrint()
     {
         Console.WriteLine($"[-] Assembly references listing for file : {image.Filepath}");
-        using var resolver = new ManagedAssemblySearch(image).CreateResolver();
+        var resolver = new ManagedAssemblySearch(cache, image);
         foreach (var reference in AssemblyReferences)
         {
-            try
-            {
-                Console.WriteLine($"-{reference.Name} : {resolver.Resolve(reference)}");
-            }
-            catch (AssemblyResolutionException)
-            {
-                Console.WriteLine($"-{reference.Name}");
-            }
+            var assembly = resolver.Resolve(reference);
+            Console.WriteLine(assembly == null ? $"-{reference.Name}" : $"-{reference.Name} : {assembly.AssemblyFullName}");
         }
         Console.WriteLine("[-] Import listing done");
     }
@@ -299,8 +291,8 @@ class PeDependencies : IPrettyPrintable
         foreach (var import in module.Imports)
             AddImport(import.Name, isRequired: !import.IsDelayLoad());
 
-        foreach (var reference in module.ExternalModules)
-            AddImport(reference.Name, isRequired: false, isManaged: true);
+        foreach (string name in module.ExternalModules)
+            AddImport(name, isRequired: false, isManaged: true);
 
         void AddImport(string name, bool isRequired, bool isManaged = false)
         {
@@ -339,8 +331,9 @@ Options :
   -sxsentries <FILE> : dump all of <FILE>'s sxs dependencies.
   -imports <FILE> : dump <FILE> imports
   -exports <FILE> : dump <FILE> exports
-  -assemblyrefs <FILE> : dump <FILE> assemblyrefs
-  -modulerefs <FILE> : dump <FILE> modulerefs
+  -assemblyrefs <FILE> : list managed references and their resolved identities.
+                         With -json, show each requested name, version and Windows Runtime flag.
+  -modulerefs <FILE> : list module names from CLR metadata, including P/Invoke targets.
   -modules <FILE> : dump <FILE> resolved modules
   -chain <FILE> : dump <FILE> whole dependency chain";
 
@@ -429,7 +422,7 @@ Options :
             "sxsentries" => new SxsDependencies(pe),
             "imports" => new PEImports(pe),
             "exports" => new PEExports(pe),
-            "assemblyrefs" => new PEAssemblyReferences(pe),
+            "assemblyrefs" => new PEAssemblyReferences(cache, pe),
             "modulerefs" => new PEModuleReferences(pe),
             "chain" => new PeDependencies(cache, pe, depth),
             "modules" => new PeDependencies(cache, pe, depth).GetModules,

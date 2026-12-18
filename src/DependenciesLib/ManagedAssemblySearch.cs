@@ -4,7 +4,6 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
-using Mono.Cecil;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
@@ -12,32 +11,37 @@ namespace Dependencies;
 
 public sealed class ManagedAssemblySearch
 {
-    private readonly string rootDirectory;
-    private readonly Lazy<string[]> runtimeDirectories;
+    private readonly BinaryCache cache;
+    private readonly Lazy<string[]> searchDirectories;
 
-    public ManagedAssemblySearch(PeSnapshot image)
+    public ManagedAssemblySearch(BinaryCache cache, PeSnapshot image)
     {
+        this.cache = cache;
         var root = new FileInfo(image.Filepath);
-        rootDirectory = root.DirectoryName;
         // Defer configuration reads to the first worker that needs CLR imports.
-        runtimeDirectories = new(() => GetRuntimeDirectories(root, image));
+        searchDirectories = new(() => [root.DirectoryName, .. GetRuntimeDirectories(root, image)]);
     }
 
-    // Share the root's search paths across the tree. Each worker owns its Cecil cache.
-    public DefaultAssemblyResolver CreateResolver()
+    // Probe only the target's files. The analyzer's working directory and runtime
+    // can contain assemblies with the same names but different implementations.
+    public PeSnapshot Resolve(ManagedAssemblyReference reference)
     {
-        var resolver = new DefaultAssemblyResolver();
-        if (runtimeDirectories.Value.Length > 0)
-        {
-            // Cecil's default "." and "bin" are relative to the analyzer's working directory.
-            foreach (string path in resolver.GetSearchDirectories())
-                resolver.RemoveSearchDirectory(path);
-        }
+        string name = reference.Name;
+        if (!ManagedMetadata.IsFileName(name))
+            return null;
 
-        resolver.AddSearchDirectory(rootDirectory);
-        foreach (string directory in runtimeDirectories.Value)
-            resolver.AddSearchDirectory(directory);
-        return resolver;
+        string[] filenames = reference.IsWindowsRuntime
+            ? [name + ".winmd", name + ".dll"] : [name + ".dll", name + ".exe"];
+        foreach (string directory in searchDirectories.Value)
+        {
+            foreach (string filename in filenames)
+            {
+                var candidate = cache.GetBinary(Path.Combine(directory, filename));
+                if (string.Equals(candidate?.AssemblyName, name, StringComparison.OrdinalIgnoreCase))
+                    return candidate;
+            }
+        }
+        return null;
     }
 
     private static readonly HashSet<string> SharedFrameworks = new(StringComparer.OrdinalIgnoreCase)
@@ -126,7 +130,7 @@ public sealed class ManagedAssemblySearch
         string rootConfig = FindRuntimeConfig(root, out string install);
         if (rootConfig == null)
         {
-            // Cecil on .NET would otherwise bind Framework references to the analyzer's facades.
+            // Only .NET Framework assemblies should probe the Framework runtime.
             if (!image.AssemblyReferences.Any(reference => reference.Name == "mscorlib"))
                 return [];
 

@@ -3,14 +3,13 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Microsoft.Win32;
-using Mono.Cecil;
 
 namespace Dependencies;
 
-// One analysis per refresh. Workers share search settings, but each owns its Cecil resolver.
+// One analysis per refresh. Workers share search settings and parsed images.
 internal sealed class DependencyAnalysis(BinaryCache cache, PeSnapshot root, List<string> customFolders, string workingDirectory)
 {
-    private readonly ManagedAssemblySearch managed = new(root);
+    private readonly ManagedAssemblySearch managed = new(cache, root);
     private readonly ModuleResolver resolver = new(cache, root, customFolders, workingDirectory);
 
     public bool HasManifestError => resolver.Manifest.HasError;
@@ -72,36 +71,26 @@ internal sealed class DependencyAnalysis(BinaryCache cache, PeSnapshot root, Lis
 
     private void AddClrImports(Dictionary<string, ModuleData> modules, PeSnapshot image)
     {
-        using var assemblies = managed.CreateResolver();
         foreach (var reference in image.AssemblyReferences)
         {
-            AssemblyDefinition definition;
-            try
-            {
-                definition = assemblies.Resolve(reference);
-            }
-            catch (AssemblyResolutionException)
-            {
-                string missing = Path.GetFileName(reference.Name);
-                if (!modules.ContainsKey(missing))
-                    modules.Add(missing, new ModuleData(missing, null, ModuleSearchStrategy.ClrAssembly, ModuleFlag.ClrReference));
+            var assembly = managed.Resolve(reference);
+            AddAssemblyFile(assembly?.Filepath ?? reference.Name, assembly);
+            if (assembly == null)
                 continue;
-            }
 
-            foreach (var part in definition.Modules)
-            {
-                string path = FindPe.GetClrAssemblyPath(resolver.Processor, part.FileName);
-                string name = Path.GetFileName(path);
-                if (modules.ContainsKey(name))
-                    continue;
-
-                modules.Add(name, new ModuleData(name, resolver.ResolvePath(path), ModuleSearchStrategy.ClrAssembly, ModuleFlag.ClrReference));
-            }
+            foreach (var (path, module) in assembly.AssemblyFiles)
+                AddAssemblyFile(path, module);
         }
 
-        foreach (var reference in image.ExternalModules)
+        void AddAssemblyFile(string path, PeSnapshot module)
         {
-            string name = reference.Name;
+            string name = Path.GetFileName(path);
+            if (!modules.ContainsKey(name))
+                modules.Add(name, new ModuleData(name, module, ModuleSearchStrategy.ClrAssembly, ModuleFlag.ClrReference));
+        }
+
+        foreach (string name in image.ExternalModules)
+        {
             if (modules.ContainsKey(name))
                 continue;
 

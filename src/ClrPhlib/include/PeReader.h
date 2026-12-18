@@ -189,7 +189,7 @@ public:
 
     PeReader(IO::FileStream^ file, bool verifyChecksum)
     {
-        // Borrow the caller's handle just for mapping so Cecil can read the same file.
+        // Borrow the caller's handle so the CLR metadata reader can use the same file.
         auto handle = file->SafeFileHandle;
         bool added = false;
         try

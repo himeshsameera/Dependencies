@@ -1,9 +1,9 @@
-using Mono.Cecil;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using System;
 using System.IO;
 using System.Linq;
+using System.Reflection.PortableExecutable;
 using System.Runtime.InteropServices;
 using System.Xml.Linq;
 
@@ -100,6 +100,36 @@ public class CommandLineTests
         Assert.That(output, Does.Contain(expectedReference));
     }
 
+    [Test]
+    public void AssemblyReferenceJsonReportsTheRequestedVersion()
+    {
+        string directory = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            WriteAssembly(directory, "Host", 1, "Library");
+            WriteAssembly(directory, "Library", 2);
+            string path = Path.Combine(directory, "Host.dll");
+            var json = JObject.Parse(RunSuccessfully("-json", "-assemblyrefs", path));
+            var expected = JObject.Parse("""
+                { "AssemblyReferences": [ { "Name": "Library", "Version": "1.0.0.0", "IsWindowsRuntime": false } ] }
+                """);
+            Assert.That(JToken.DeepEquals(json, expected), Is.True, json.ToString());
+            Assert.That(RunSuccessfully("-assemblyrefs", path), Does.Contain("Library, Version=2.0.0.0"));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public void PrintsModuleReferencesAsJsonStrings()
+    {
+        string path = typeof(LibSxS.Delta.DeltaAPI).Assembly.Location;
+        var modules = JObject.Parse(RunSuccessfully("-json", "-modulerefs", path))["ModuleReferences"];
+        Assert.That(modules.Values<string>(), Does.Contain("msdelta.dll"));
+    }
+
     [TestCase("11.0.1")]
     [TestCase("11.0.10")]
     public void ResolvesSdkReferencesFromTheHostingRuntimeAfterLocalAssemblies(string installedVersion)
@@ -117,6 +147,8 @@ public class CommandLineTests
 
             // An SDK can host a library built against an earlier version of .NET.
             WriteAssembly(sdk, "Library", 10, "System.Runtime", "System.Diagnostics.DiagnosticSource", "Local", "OtherRuntimeOnly");
+            // A native DLL with the requested name cannot satisfy an assembly reference.
+            File.Copy(TestEnvironment.TestDataPath("DevicePairingFolder.dll"), Path.Combine(sdk, "System.Runtime.dll"));
             WriteAssembly(runtime, "System.Runtime", 11);
             WriteAssembly(runtime, "System.Diagnostics.DiagnosticSource", 11);
             WriteAssembly(runtime, "Local", 11);
@@ -422,12 +454,7 @@ public class CommandLineTests
     private static void WriteAssembly(string directory, string name, int major, params string[] references)
     {
         Directory.CreateDirectory(directory);
-        using var module = ModuleDefinition.CreateModule(name + ".dll", ModuleKind.Dll);
-        module.Architecture = TargetArchitecture.AMD64;
-        module.Assembly.Name.Version = new Version(major, 0, 0, 0);
-        foreach (string reference in references)
-            module.AssemblyReferences.Add(new AssemblyNameReference(reference, module.Assembly.Name.Version));
-        module.Write(Path.Combine(directory, name + ".dll"));
+        ManagedTestImage.Write(Path.Combine(directory, name + ".dll"), Machine.Amd64, major: major, references: references);
     }
 
     [Test]
@@ -450,10 +477,10 @@ public class CommandLineTests
         return runtime;
     }
 
-    [TestCase(TargetArchitecture.ARM64, "FrameworkArm64")]
-    [TestCase(TargetArchitecture.AMD64, "Framework64")]
-    [TestCase(TargetArchitecture.I386, "Framework")]
-    public void ResolvesMscorlibImportsFromTargetRuntime(TargetArchitecture architecture, string framework)
+    [TestCase(Machine.Arm64, "FrameworkArm64")]
+    [TestCase(Machine.Amd64, "Framework64")]
+    [TestCase(Machine.I386, "Framework")]
+    public void ResolvesMscorlibImportsFromTargetRuntime(Machine architecture, string framework)
     {
         string expected = Path.Combine(FrameworkRuntimeDirectory(framework), "clr.dll");
         string host = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".dll");
@@ -561,16 +588,10 @@ public class CommandLineTests
     }
 
     private static void WriteModule(string path, params string[] imports) =>
-        WriteModule(path, TargetArchitecture.AMD64, imports);
+        WriteModule(path, Machine.Amd64, imports);
 
-    private static void WriteModule(string path, TargetArchitecture architecture, params string[] imports)
-    {
-        using var module = ModuleDefinition.CreateModule(Path.GetFileName(path), ModuleKind.Dll);
-        module.Architecture = architecture;
-        foreach (string import in imports)
-            module.ModuleReferences.Add(new ModuleReference(import));
-        module.Write(path);
-    }
+    private static void WriteModule(string path, Machine architecture, params string[] imports) =>
+        ManagedTestImage.Write(path, architecture, imports: imports);
 
     [Test]
     public void FollowsStandaloneNetmoduleAndKeepsItsImports()
@@ -579,13 +600,9 @@ public class CommandLineTests
         try
         {
             string part = Path.Combine(directory, "Part.netmodule");
-            using (var module = ModuleDefinition.CreateModule("Part.netmodule", ModuleKind.NetModule))
-            {
-                module.ModuleReferences.Add(new ModuleReference("user32.dll"));
-                module.Write(part);
-            }
+            ManagedTestImage.Write(part, imports: ["user32.dll"], netmodule: true);
             string host = Path.Combine(directory, "Host.dll");
-            WriteModule(host, TargetArchitecture.I386, "Part.netmodule");
+            WriteModule(host, Machine.I386, "Part.netmodule");
 
             Assert.That(RunSuccessfully("-modulerefs", part), Does.Contain("user32.dll"));
             var tree = JObject.Parse(RunSuccessfully("-json", "-chain", "-depth", "2", host));
@@ -608,15 +625,10 @@ public class CommandLineTests
         try
         {
             string path = Path.Combine(directory, "Host.exe");
-            using var host = ModuleDefinition.CreateModule("Host.exe", ModuleKind.Console);
-            using var part = ModuleDefinition.CreateModule("Part.netmodule", ModuleKind.NetModule);
-            part.Write(Path.Combine(directory, "Part.netmodule"));
-            using var x86 = ModuleDefinition.CreateModule("X86.netmodule", ModuleKind.NetModule);
-            x86.Attributes |= ModuleAttributes.Required32Bit;
-            x86.Write(Path.Combine(directory, "X86.netmodule"));
-            host.ModuleReferences.Add(new ModuleReference("Part.netmodule"));
-            host.ModuleReferences.Add(new ModuleReference("X86.netmodule"));
-            host.Write(path);
+            ManagedTestImage.Write(Path.Combine(directory, "Part.netmodule"), netmodule: true);
+            ManagedTestImage.Write(Path.Combine(directory, "X86.netmodule"),
+                flags: CorFlags.ILOnly | CorFlags.Requires32Bit, netmodule: true);
+            ManagedTestImage.Write(path, imports: ["Part.netmodule", "X86.netmodule"]);
 
             var output = RunSuccessfully("-modules", "-depth", "1", path);
             Assert.That(output, Does.Contain("[ApplicationDirectory] Part.netmodule"));
@@ -659,9 +671,9 @@ public class CommandLineTests
         }
     }
 
-    [TestCase(TargetArchitecture.I386, Environment.SpecialFolder.SystemX86)]
-    [TestCase(TargetArchitecture.AMD64, Environment.SpecialFolder.System)]
-    public void ResolvesManifestLoadFromUsingTargetSystemDirectory(TargetArchitecture architecture, Environment.SpecialFolder system)
+    [TestCase(Machine.I386, Environment.SpecialFolder.SystemX86)]
+    [TestCase(Machine.Amd64, Environment.SpecialFolder.System)]
+    public void ResolvesManifestLoadFromUsingTargetSystemDirectory(Machine architecture, Environment.SpecialFolder system)
     {
         string directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))).FullName;
         try
@@ -847,17 +859,11 @@ public class CommandLineTests
                 ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.SystemX86), "cmd.exe")
                 : TestEnvironment.TestDataPath("changepk.exe");
             File.Copy(launcher, Path.Combine(app, host + ".exe"));
-            using (var module = ModuleDefinition.CreateModule("Example.dll", ModuleKind.Dll))
-            {
-                module.Architecture = TargetArchitecture.I386;
-                module.Attributes = ModuleAttributes.ILOnly;
-                if (requires32Bit)
-                    module.Attributes |= ModuleAttributes.Required32Bit;
-                module.ModuleReferences.Add(new ModuleReference("user32.dll"));
-                module.ModuleReferences.Add(new ModuleReference("version.dll"));
-                module.AssemblyReferences.Add(new AssemblyNameReference("RuntimeOnly", new Version(10, 0, 0, 0)));
-                module.Write(path);
-            }
+            var flags = CorFlags.ILOnly;
+            if (requires32Bit)
+                flags |= CorFlags.Requires32Bit;
+            ManagedTestImage.Write(path, flags: flags, major: 10, references: ["RuntimeOnly"],
+                imports: ["user32.dll", "version.dll"]);
             if (host != "Example")
                 WriteDepsFile(app, host, "Example.dll");
             File.WriteAllText(Path.Combine(app, host + ".runtimeconfig.json"), """
@@ -888,27 +894,20 @@ public class CommandLineTests
         }
     }
 
-    [TestCase(ModuleAttributes.ILOnly, Environment.SpecialFolder.System)]
-    [TestCase(ModuleAttributes.ILOnly | ModuleAttributes.Required32Bit, Environment.SpecialFolder.SystemX86)]
-    [TestCase(ModuleAttributes.ILOnly | ModuleAttributes.Preferred32Bit, Environment.SpecialFolder.SystemX86)]
-    [TestCase(ModuleAttributes.ILOnly | ModuleAttributes.Required32Bit | ModuleAttributes.Preferred32Bit, Environment.SpecialFolder.SystemX86)]
-    public void ResolvesManagedExecutablesWithoutRuntimeConfig(ModuleAttributes flags, Environment.SpecialFolder system)
+    [TestCase(CorFlags.ILOnly, Environment.SpecialFolder.System)]
+    [TestCase(CorFlags.ILOnly | CorFlags.Requires32Bit, Environment.SpecialFolder.SystemX86)]
+    [TestCase(CorFlags.ILOnly | CorFlags.Prefers32Bit, Environment.SpecialFolder.SystemX86)]
+    [TestCase(CorFlags.ILOnly | CorFlags.Requires32Bit | CorFlags.Prefers32Bit, Environment.SpecialFolder.SystemX86)]
+    public void ResolvesManagedExecutablesWithoutRuntimeConfig(CorFlags flags, Environment.SpecialFolder system)
     {
         string directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))).FullName;
         try
         {
             string path = Path.Combine(directory, "Example.exe");
-            using (var module = ModuleDefinition.CreateModule("Example.exe", ModuleKind.Console))
-            {
-                module.Architecture = TargetArchitecture.I386;
-                module.Attributes = flags;
-                module.ModuleReferences.Add(new ModuleReference("user32.dll"));
-                module.ModuleReferences.Add(new ModuleReference("Helper.dll"));
-                module.Write(path);
-            }
+            ManagedTestImage.Write(path, flags: flags, imports: ["user32.dll", "Helper.dll"]);
             string helper = Path.Combine(directory, "Helper.dll");
-            WriteModule(helper, system == Environment.SpecialFolder.SystemX86 ? TargetArchitecture.I386 :
-                RuntimeInformation.OSArchitecture == Architecture.Arm64 ? TargetArchitecture.ARM64 : TargetArchitecture.AMD64);
+            WriteModule(helper, system == Environment.SpecialFolder.SystemX86 ? Machine.I386 :
+                RuntimeInformation.OSArchitecture == Architecture.Arm64 ? Machine.Arm64 : Machine.Amd64);
 
             string output = RunSuccessfully("-modules", "-depth", "1", path);
             Assert.That(output, Does.Contain($@"user32.dll : {Environment.GetFolderPath(system)}\user32.dll").IgnoreCase);
@@ -936,19 +935,10 @@ public class CommandLineTests
             File.Copy(nativePath, Path.Combine(directory, "PluginNative.dll"));
             File.Copy(nativePath, applicationPath);
 
-            using var plugin = ModuleDefinition.CreateModule("Plugin.dll", ModuleKind.Dll);
-            plugin.Architecture = TargetArchitecture.I386;
-            plugin.Attributes = ModuleAttributes.ILOnly;
-            plugin.ModuleReferences.Add(new ModuleReference("user32.dll"));
-            plugin.ModuleReferences.Add(new ModuleReference("PluginNative.dll"));
-            plugin.ModuleReferences.Add(new ModuleReference("winmm.dll"));
-            plugin.Write(pluginPath);
+            ManagedTestImage.Write(pluginPath, imports: ["user32.dll", "PluginNative.dll", "winmm.dll"]);
 
-            using var host = ModuleDefinition.CreateModule("Host.exe", ModuleKind.Console);
-            host.Architecture = TargetArchitecture.AMD64;
             // Use an absolute reference so the CLI visits the AnyCPU plugin in its own directory.
-            host.ModuleReferences.Add(new ModuleReference(pluginPath));
-            host.Write(hostPath);
+            WriteModule(hostPath, pluginPath);
 
             string output = RunSuccessfully("-modules", "-depth", "2", hostPath);
             string user32 = Path.Combine(Environment.SystemDirectory, "user32.dll");
@@ -986,10 +976,10 @@ public class CommandLineTests
             Assert.That(output, Does.Contain($@"[ClrRuntime] {helper} : {wpf}\{helper}").IgnoreCase);
     }
 
-    [TestCase(TargetArchitecture.ARM64, "FrameworkArm64")]
-    [TestCase(TargetArchitecture.AMD64, "Framework64")]
-    [TestCase(TargetArchitecture.I386, "Framework")]
-    public void ResolvesSystemPerfCounterFromTargetRuntime(TargetArchitecture architecture, string framework)
+    [TestCase(Machine.Arm64, "FrameworkArm64")]
+    [TestCase(Machine.Amd64, "Framework64")]
+    [TestCase(Machine.I386, "Framework")]
+    public void ResolvesSystemPerfCounterFromTargetRuntime(Machine architecture, string framework)
     {
         string expected = Path.Combine(FrameworkRuntimeDirectory(framework), "PerfCounter.dll");
         string directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))).FullName;
@@ -1018,10 +1008,7 @@ public class CommandLineTests
         string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".dll");
         try
         {
-            using var module = ModuleDefinition.CreateModule(Path.GetFileName(path), ModuleKind.Dll);
-            foreach (string name in new[] { "KERNEL32.dll", "kernel32.DLL", "MissingExample.dll", "missingexample.DLL" })
-                module.ModuleReferences.Add(new ModuleReference(name));
-            module.Write(path);
+            ManagedTestImage.Write(path, imports: ["KERNEL32.dll", "kernel32.DLL", "MissingExample.dll", "missingexample.DLL"]);
 
             var chain = JObject.Parse(RunSuccessfully("-json", "-chain", "-depth", "1", path));
             foreach (string collection in new[] { "GetModules.*.ModuleName", "Root.Dependencies[*].ModuleName" })

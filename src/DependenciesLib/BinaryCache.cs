@@ -14,6 +14,15 @@ public sealed class BinaryCache(PeReadOptions options = PeReadOptions.Full)
 
     public PeSnapshot GetBinary(string path)
     {
+        var image = GetSingleFile(path);
+        image?.ReadModules();
+        return image;
+    }
+
+    // Publish the single-file snapshot before following File rows. Even malformed
+    // manifests that name each other cannot recursively wait on a cache entry.
+    internal PeSnapshot GetSingleFile(string path)
+    {
         if (string.IsNullOrEmpty(path))
             return null;
 
@@ -38,7 +47,7 @@ public sealed class BinaryCache(PeReadOptions options = PeReadOptions.Full)
 
     private PeSnapshot Read(string path)
     {
-        var image = PeSnapshot.Read(path, options);
+        var image = PeSnapshot.ReadFile(path, options, this);
         // A failed probe (for example during linking) should be retryable.
         if (image == null)
             binaries.TryRemove(path, out _);

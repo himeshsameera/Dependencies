@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Dependencies.ClrPh;
-using Mono.Cecil;
 
 namespace Dependencies;
 
@@ -23,7 +22,7 @@ public enum PeReadOptions
     Full = Imports | Exports | Manifest | ManagedReferences | VerifyChecksum
 }
 
-/// <summary>Parsed metadata from one open file. No mapping or Cecil module escapes the read.</summary>
+/// <summary>Parsed metadata that outlives the file and its mapping.</summary>
 public sealed class PeSnapshot
 {
     public string Filepath { get; }
@@ -34,23 +33,34 @@ public sealed class PeSnapshot
     public IReadOnlyList<PeExport> Exports { get; }
     public string Manifest { get; }
     public ApiSetSchema ApiSetSchema { get; }
-    public IReadOnlyList<AssemblyNameReference> AssemblyReferences { get; } = [];
-    public IReadOnlyList<ModuleReference> ModuleReferences { get; } = [];
+    public string AssemblyName { get; }
+    public string AssemblyFullName { get; }
+    public IReadOnlyList<ManagedAssemblyReference> AssemblyReferences { get; } = [];
+    public IReadOnlyList<string> ModuleReferences { get; } = [];
+    public IReadOnlyList<ManagedAssemblyFile> AssemblyFiles => assemblyFiles?.Value ?? [];
 
     internal bool IsAnyCpu { get; }
-    internal bool IsAnyCpuNetmodule { get; }
-    private readonly string assemblyName;
+    internal bool IsAnyCpuNetmodule => IsAnyCpu && IsNetmodule;
+    private bool IsNetmodule { get; }
+    private readonly Lazy<IReadOnlyList<ManagedAssemblyFile>> assemblyFiles;
 
-    public IEnumerable<ModuleReference> ExternalModules =>
-        ModuleReferences.Where(reference => FindPe.IsExternalModuleReference(assemblyName, reference.Name));
+    public IEnumerable<string> ExternalModules =>
+        ModuleReferences.Where(name => FindPe.IsExternalModuleReference(AssemblyName, name));
 
     public static PeSnapshot Read(string path, PeReadOptions options = PeReadOptions.Full)
+    {
+        var image = ReadFile(path, options, null);
+        image?.ReadModules();
+        return image;
+    }
+
+    internal static PeSnapshot ReadFile(string path, PeReadOptions options, BinaryCache cache)
     {
         try
         {
             using var stream = File.OpenRead(path);
             using var reader = new PeReader(stream, options.HasFlag(PeReadOptions.VerifyChecksum));
-            return reader.Properties == null ? null : new PeSnapshot(stream, reader, options);
+            return reader.Properties == null ? null : new PeSnapshot(stream, reader, options, cache);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -59,7 +69,7 @@ public sealed class PeSnapshot
         }
     }
 
-    private PeSnapshot(FileStream stream, PeReader reader, PeReadOptions options)
+    private PeSnapshot(FileStream stream, PeReader reader, PeReadOptions options, BinaryCache cache)
     {
         Filepath = stream.Name;
         Properties = reader.Properties;
@@ -72,26 +82,36 @@ public sealed class PeSnapshot
         if (options.HasFlag(PeReadOptions.ApiSetSchema))
             ApiSetSchema = reader.GetApiSetSchema();
 
-        if (!IsClr || !options.HasFlag(PeReadOptions.ManagedReferences))
+        if (!IsClr || !options.HasFlag(PeReadOptions.ManagedReferences) ||
+            ManagedMetadata.Read(stream) is not { } metadata)
             return;
 
-        try
-        {
-            // A standalone netmodule has CLR metadata but no assembly manifest.
-            var main = ModuleDefinition.ReadModule(stream);
-            using var owner = (IDisposable)main.Assembly ?? main;
-            assemblyName = main.Assembly?.Name.Name;
-            IsAnyCpu = main.Architecture == TargetArchitecture.I386 && main.Attributes.HasFlag(ModuleAttributes.ILOnly)
-                && (main.Attributes & (ModuleAttributes.Required32Bit | ModuleAttributes.Preferred32Bit)) == 0;
-            IsAnyCpuNetmodule = IsAnyCpu && main.Kind == ModuleKind.NetModule;
+        AssemblyName = metadata.AssemblyName;
+        AssemblyFullName = metadata.AssemblyFullName;
+        IsAnyCpu = metadata.IsAnyCpu;
+        IsNetmodule = AssemblyName == null;
+        AssemblyReferences = metadata.AssemblyReferences.AsReadOnly();
+        ModuleReferences = metadata.ModuleReferences.AsReadOnly();
+        if (metadata.AssemblyFiles.Count > 0)
+            assemblyFiles = new(() => ReadModules(metadata, cache ?? new BinaryCache(options)));
+    }
 
-            var modules = main.Assembly?.Modules ?? [main];
-            AssemblyReferences = modules.SelectMany(module => module.AssemblyReferences).ToList().AsReadOnly();
-            ModuleReferences = modules.SelectMany(module => module.ModuleReferences).ToList().AsReadOnly();
-        }
-        catch (Exception ex) when (ex is BadImageFormatException or IOException or UnauthorizedAccessException)
+    // Both entry points finish merging the module references before exposing the snapshot.
+    internal void ReadModules() => _ = assemblyFiles?.Value;
+
+    private static IReadOnlyList<ManagedAssemblyFile> ReadModules(ManagedMetadata metadata, BinaryCache cache)
+    {
+        var files = new List<ManagedAssemblyFile>();
+        foreach (string path in metadata.AssemblyFiles)
         {
-            // Preserve the native image if CLR metadata or a secondary module is unreadable.
+            var part = cache.GetSingleFile(path) is { IsNetmodule: true } module ? module : null;
+            files.Add(new(path, part));
+            if (part == null)
+                continue;
+
+            metadata.AssemblyReferences.AddRange(part.AssemblyReferences);
+            metadata.ModuleReferences.AddRange(part.ModuleReferences);
         }
+        return files.AsReadOnly();
     }
 }
