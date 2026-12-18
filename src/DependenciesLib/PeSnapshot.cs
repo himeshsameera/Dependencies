@@ -1,7 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.IO;
-using System.Linq;
 using Dependencies.ClrPh;
 
 namespace Dependencies;
@@ -104,7 +100,7 @@ public sealed class PeSnapshot
     private static IReadOnlyList<ManagedAssemblyFile> ReadModules(ManagedMetadata metadata, BinaryCache cache)
     {
         var files = new List<ManagedAssemblyFile>();
-        foreach (string path in metadata.AssemblyFiles)
+        foreach (var path in metadata.AssemblyFiles)
         {
             var part = cache.GetSingleFile(path) is { IsNetmodule: true } module ? module : null;
             files.Add(new(path, part));

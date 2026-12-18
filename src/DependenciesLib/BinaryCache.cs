@@ -1,9 +1,5 @@
-using System;
-using System.Collections.Concurrent;
-using System.Collections.Generic;
-using System.IO;
-using System.Linq;
 using Dependencies.ClrPh;
+using System.Collections.Concurrent;
 
 namespace Dependencies;
 
@@ -67,7 +63,7 @@ public sealed class BinaryCache(PeReadOptions options = PeReadOptions.Full)
     {
         foreach (var import in descriptor.ImportList)
         {
-            bool found = exports.Any(export => MatchesImport(export, import.Name, import.Ordinal, import.ImportByOrdinal));
+            var found = exports.Any(export => MatchesImport(export, import.Name, import.Ordinal, import.ImportByOrdinal));
             yield return (import, found);
         }
     }

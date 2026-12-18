@@ -1,24 +1,22 @@
-using System;
-using System.IO;
-using System.Linq;
 using NUnit.Framework;
+using System.IO;
 
 namespace Dependencies.Test;
 
 [TestFixture]
 [Parallelizable(ParallelScope.All)]
-public class PeTests
+public sealed class PeTests
 {
     [Test]
     public void ReadsThePe32ImageBaseAndKeepsImportsAfterUnmapping()
     {
-        string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.SystemX86), "cmd.exe");
+        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.SystemX86), "cmd.exe");
         using var reader = new BinaryReader(File.OpenRead(path));
         reader.BaseStream.Position = 0x3c;
-        int ntHeaders = reader.ReadInt32();
+        var ntHeaders = reader.ReadInt32();
         // PE signature + COFF header + offset of ImageBase within IMAGE_OPTIONAL_HEADER32.
         reader.BaseStream.Position = ntHeaders + 4 + 20 + 28;
-        uint expectedBase = reader.ReadUInt32();
+        var expectedBase = reader.ReadUInt32();
 
         var image = PeSnapshot.Read(path);
         Assert.That(image.Properties.ImageBase, Is.EqualTo(expectedBase));
@@ -32,7 +30,7 @@ public class PeTests
     [Test]
     public void SkippingChecksumVerificationPreservesHeaderAndImports()
     {
-        string path = TestEnvironment.TestDataPath("DevicePairingFolder.dll");
+        var path = TestEnvironment.TestDataPath("DevicePairingFolder.dll");
         var verified = PeSnapshot.Read(path);
         var uncheckedImage = PeSnapshot.Read(path, PeReadOptions.Imports);
 
@@ -47,7 +45,7 @@ public class PeTests
     [Test]
     public void DependencyListingSkipsSymbolsAndChecksums()
     {
-        string path = TestEnvironment.TestDataPath("DevicePairingFolder.dll");
+        var path = TestEnvironment.TestDataPath("DevicePairingFolder.dll");
         var full = PeSnapshot.Read(path);
         var listing = PeSnapshot.Read(path, PeReadOptions.Dependencies);
         Assert.That(listing.Properties.ChecksumVerified, Is.False);

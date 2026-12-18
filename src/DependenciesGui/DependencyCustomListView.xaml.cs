@@ -1,12 +1,10 @@
-using System;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using System.ComponentModel;
-using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Input;
-using CommunityToolkit.Mvvm.ComponentModel;
-using CommunityToolkit.Mvvm.Input;
 using Wpf.Util;
 
 namespace Dependencies;
@@ -69,7 +67,7 @@ public partial class DependencyCustomListView : ListView
             GridViewSort.GetPropertyName(column) is not { Length: > 0 } property)
             return;
 
-        bool descending = Items.SortDescriptions.Count > 0 &&
+        var descending = Items.SortDescriptions.Count > 0 &&
             Items.SortDescriptions[0] == new SortDescription(property, ListSortDirection.Ascending);
         ClearSort();
         Items.SortDescriptions.Add(new SortDescription(property,

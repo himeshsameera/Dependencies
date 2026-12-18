@@ -1,38 +1,35 @@
-using System;
-using System.Linq;
-
 namespace Dependencies;
 
-public partial class DependencyImportList : DependencyCustomListView
+public sealed partial class DependencyImportList : DependencyCustomListView
 {
     public DependencyImportList() => InitializeComponent();
 
-    internal void SetImports(ModuleData module, ModuleData parent)
+    internal void SetImports(ModuleData module, DependencyResult parent)
     {
         Items.Clear();
         ClearSort();
         // Descriptors for a DLL need not be consecutive. Keep missing imports at the top.
-        var matches = parent.Imports
+        var matches = parent.Image.Imports
             .Where(dll => string.Equals(dll.Name, module.Name, StringComparison.OrdinalIgnoreCase))
-            .SelectMany(dll => BinaryCache.LookupImports(dll, module.Exports))
+            .SelectMany(dll => dll.ImportList)
+            .Select(import => (Import: import, Found: parent.IsFound(import)))
             .OrderBy(item => item.Found);
 
         foreach (var (import, found) in matches)
             Items.Add(new DisplayPeImport(import, module.Filepath, found));
     }
 
-    internal void SetRootImports(ModuleData module, DependencyWindow window)
+    internal void SetRootImports(DependencyResult result)
     {
         Items.Clear();
         ClearSort();
-        foreach (var dll in module.Imports)
+        foreach (var dll in result.Image.Imports)
         {
-            var resolved = window.LoadImport(dll, module);
-            if (resolved == null)
+            if (!result.Imports.TryGetValue(dll.Name, out var resolved))
                 continue;
 
-            foreach (var (import, found) in BinaryCache.LookupImports(dll, resolved.Exports))
-                Items.Add(new DisplayPeImport(import, resolved.Filepath, found));
+            foreach (var import in dll.ImportList)
+                Items.Add(new DisplayPeImport(import, resolved.Filepath, result.IsFound(import)));
         }
     }
 }

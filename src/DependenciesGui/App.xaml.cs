@@ -1,15 +1,14 @@
-using System;
+using Dependencies.ClrPh;
+using Dependencies.Properties;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Shell;
-using Dependencies.ClrPh;
-using Dependencies.Properties;
 
 namespace Dependencies;
 
-public partial class App : Application
+public sealed partial class App : Application
 {
     private void App_Startup(object sender, StartupEventArgs e)
     {

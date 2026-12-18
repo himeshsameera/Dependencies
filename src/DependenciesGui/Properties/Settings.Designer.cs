@@ -73,31 +73,31 @@ internal sealed partial class Settings : global::System.Configuration.Applicatio
 
     [global::System.Configuration.UserScopedSettingAttribute()]
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-    [global::System.Configuration.DefaultSettingValueAttribute("peview.exe")]
-    public string PeViewerPath
+    [global::System.Configuration.DefaultSettingValueAttribute("False")]
+    public bool RecursiveAnalysisByDefault
     {
         get
         {
-            return ((string)(this["PeViewerPath"]));
+            return ((bool)(this["RecursiveAnalysisByDefault"]));
         }
         set
         {
-            this["PeViewerPath"] = value;
+            this["RecursiveAnalysisByDefault"] = value;
         }
     }
 
     [global::System.Configuration.UserScopedSettingAttribute()]
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-    [global::System.Configuration.DefaultSettingValueAttribute("ChildOnly")]
-    public string TreeBuildBehaviour
+    [global::System.Configuration.DefaultSettingValueAttribute("True")]
+    public bool InfiniteDepth
     {
         get
         {
-            return ((string)(this["TreeBuildBehaviour"]));
+            return ((bool)(this["InfiniteDepth"]));
         }
         set
         {
-            this["TreeBuildBehaviour"] = value;
+            this["InfiniteDepth"] = value;
         }
     }
 

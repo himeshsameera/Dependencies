@@ -1,12 +1,10 @@
-using System.Collections.Generic;
 using System.ComponentModel;
-using System.Linq;
 using System.Windows;
 using System.Windows.Data;
 
 namespace Dependencies;
 
-public partial class ModuleSearchOrder : Window
+public sealed partial class ModuleSearchOrder : Window
 {
     public ModuleSearchOrder(IEnumerable<DisplayModuleInfo> modules)
     {

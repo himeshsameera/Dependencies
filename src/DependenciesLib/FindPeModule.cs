@@ -1,7 +1,3 @@
-using System;
-using System.IO;
-using System.Collections.Generic;
-
 namespace Dependencies;
 
 public enum ModuleSearchStrategy
@@ -22,6 +18,7 @@ public enum ModuleSearchStrategy
     ApiSetWithoutHost = 11,
     ClrRuntime = 12,
     ArchitectureMismatch = 13,
+    OptionalClrImport = 14,
 
     UserDefined = 0xfe,
     NOT_FOUND = 0xff
@@ -40,7 +37,7 @@ public static class FindPe
         ["amd64"] = Path.Combine(FrameworkRoot, "Framework64") + Path.DirectorySeparatorChar,
         ["arm64"] = Path.Combine(FrameworkRoot, "FrameworkArm64") + Path.DirectorySeparatorChar
     };
-    private static readonly string FrameworkGac = Path.Combine(FrameworkRoot, "assembly") + Path.DirectorySeparatorChar;
+    internal static readonly string FrameworkGac = Path.Combine(FrameworkRoot, "assembly") + Path.DirectorySeparatorChar;
 
     public static string GetTargetProcessor(PeSnapshot root)
     {
@@ -56,7 +53,8 @@ public static class FindPe
                         return framework.Key;
                 }
 
-                string config = ManagedAssemblySearch.FindRuntimeConfig(file, out _);
+                // Only infer a native apphost when the library has a unique host.
+                var config = ManagedAssemblySearch.FindRuntimeConfigs(file, out _) is [var single] ? single : null;
                 if (config != null || file.Extension.Equals(".exe", StringComparison.OrdinalIgnoreCase))
                     return ManagedAssemblySearch.GetHostProcessor(file.FullName, config);
             }
@@ -77,7 +75,7 @@ public static class FindPe
 
     internal static string GetFrameworkDirectory(string processorArch, bool useClr2)
     {
-        if (!FrameworkDirectories.TryGetValue(processorArch, out string framework))
+        if (!FrameworkDirectories.TryGetValue(processorArch, out var framework))
             framework = FrameworkDirectories["x86"];
         // Framework 2.0, 3.0 and 3.5 share CLR 2. Do not silently substitute CLR 4 if it is absent.
         return Path.Combine(framework, useClr2 ? Clr2Directory : "v4.0.30319");
@@ -89,8 +87,8 @@ public static class FindPe
         if (assemblyPath.StartsWith(FrameworkRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
             Path.GetFileName(assemblyPath).Equals("mscorlib.dll", StringComparison.OrdinalIgnoreCase))
         {
-            string runtime = Path.GetFileName(Path.GetDirectoryName(assemblyPath));
-            bool useClr2 = runtime.Equals(Clr2Directory, StringComparison.OrdinalIgnoreCase);
+            var runtime = Path.GetFileName(Path.GetDirectoryName(assemblyPath));
+            var useClr2 = runtime.Equals(Clr2Directory, StringComparison.OrdinalIgnoreCase);
             return Path.Combine(GetFrameworkDirectory(processor, useClr2), "mscorlib.dll");
         }
 
@@ -118,15 +116,15 @@ public static class FindPe
         if ((moduleName.Equals("mscorwks.dll", StringComparison.OrdinalIgnoreCase) ||
              moduleName.Equals("fusion.dll", StringComparison.OrdinalIgnoreCase)) &&
             declaringAssembly.MscorlibVersion?.Major == 2 &&
-            ManagedAssemblySearch.FindRuntimeConfig(new FileInfo(declaringAssembly.Filepath), out _) == null)
+            ManagedAssemblySearch.FindRuntimeConfigs(new FileInfo(declaringAssembly.Filepath), out _).Length == 0)
             return GetFrameworkDirectory(processorArch, useClr2: true);
 
         if (!declaringAssembly.Filepath.StartsWith(FrameworkGac, StringComparison.OrdinalIgnoreCase))
             return null;
 
         // Only probe the runtime directory containing the corresponding framework assembly.
-        string runtime = GetFrameworkDirectory(processorArch, useClr2: declaringAssembly.MscorlibVersion?.Major == 2);
-        string assembly = Path.GetFileName(declaringAssembly.Filepath);
+        var runtime = GetFrameworkDirectory(processorArch, useClr2: declaringAssembly.MscorlibVersion?.Major == 2);
+        var assembly = Path.GetFileName(declaringAssembly.Filepath);
         if (!File.Exists(Path.Combine(runtime, assembly)))
         {
             runtime = Path.Combine(runtime, "WPF");

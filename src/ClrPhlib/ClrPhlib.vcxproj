@@ -57,7 +57,7 @@
     <ClInclude Include="include\SymbolDemangler.h" />
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="ClrPhlib.cpp" />
+    <ClCompile Include="main.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\ThirdPartyCode\ThirdPartyCode.vcxproj">

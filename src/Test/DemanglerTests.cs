@@ -5,7 +5,7 @@ namespace Dependencies.Test;
 
 [TestFixture]
 [Parallelizable(ParallelScope.All)]
-public class DemanglerTests
+public sealed class DemanglerTests
 {
     [TestCase("??1type_info@@UEAA@XZ", "public: virtual __cdecl type_info::~type_info(void)")]
     [TestCase("?setbuf@strstreambuf@@UEAAPEAVstreambuf@@PEADH@Z", "public: virtual class streambuf * __cdecl strstreambuf::setbuf(char *, int)")]

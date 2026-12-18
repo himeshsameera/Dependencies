@@ -1,14 +1,12 @@
-using System;
-using System.Collections.Generic;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Dependencies.ClrPh;
+using Dependencies.Properties;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
-using CommunityToolkit.Mvvm.ComponentModel;
-using CommunityToolkit.Mvvm.Input;
-using Dependencies.ClrPh;
-using Dependencies.Properties;
 
 namespace Dependencies;
 
@@ -49,6 +47,7 @@ internal sealed class ModuleData
 public sealed partial class DisplayModuleInfo : ObservableObject, IFilterable
 {
     internal ModuleData Data { get; }
+    internal DependencyResult Dependencies { get; set; }
     private PeProperties Image => Data.Properties;
     private PeTypes? ImageType => (PeTypes?)Image?.Characteristics & (PeTypes.Dll | PeTypes.Executable);
 
@@ -59,17 +58,22 @@ public sealed partial class DisplayModuleInfo : ObservableObject, IFilterable
         PropertyChangedEventManager.AddHandler(Settings.Default, FullPathChanged, nameof(Settings.FullPath));
     }
 
-    private void FullPathChanged(object sender, PropertyChangedEventArgs e) => OnPropertyChanged(nameof(ModuleName));
+    private void FullPathChanged(object sender, PropertyChangedEventArgs e)
+    {
+        OnPropertyChanged(nameof(ModuleName));
+        OnPropertyChanged(nameof(ModuleLabel));
+    }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(Status), nameof(StatusIcon), nameof(HasErrors))]
+    [NotifyPropertyChangedFor(nameof(Status), nameof(StatusIcon), nameof(AdditionalStatusIcon), nameof(HasErrors), nameof(ModuleLabel))]
     private ModuleFlag flags;
 
-    public bool HasErrors => (Flags & (ModuleFlag.NotFound | ModuleFlag.MissingImports)) != 0;
+    private bool IsMissingDelayLoad => Flags.HasFlag(ModuleFlag.DelayLoad | ModuleFlag.NotFound);
+    public bool HasErrors => !IsMissingDelayLoad && (Flags & (ModuleFlag.NotFound | ModuleFlag.MissingImports)) != 0;
 
-    public IconKind Icon => ImageType switch
+    public IconKind? Icon => ImageType switch
     {
-        null => IconKind.Unknown,
+        null => null,
         _ when Filepath.EndsWith(".sys", StringComparison.OrdinalIgnoreCase) => IconKind.Driver,
         _ when Data.IsClr => IconKind.Assembly,
         PeTypes.Dll or (PeTypes.Dll | PeTypes.Executable) => IconKind.Dll,
@@ -79,22 +83,24 @@ public sealed partial class DisplayModuleInfo : ObservableObject, IFilterable
 
     public IconKind? StatusIcon => Flags switch
     {
-        _ when (Flags & (ModuleFlag.NotFound | ModuleFlag.ApiSetExt)) == ModuleFlag.NotFound => IconKind.Invalid,
+        _ when Flags.HasFlag(ModuleFlag.NotFound) => IconKind.Missing,
         _ when Flags.HasFlag(ModuleFlag.DelayLoad) => IconKind.DelayLoad,
-        _ when (Flags & (ModuleFlag.MissingImports | ModuleFlag.SXSManifestError)) != 0 => IconKind.Invalid,
-        _ when Flags.HasFlag(ModuleFlag.ClrReference) => IconKind.ClrReference,
+        _ when (Flags & (ModuleFlag.MissingImports | ModuleFlag.SXSManifestError)) != 0 => IconKind.Missing,
         _ => null
     };
+
+    public IconKind? AdditionalStatusIcon => IsMissingDelayLoad ? IconKind.DelayLoad : null;
 
     public string ModuleName
     {
         get
         {
-            string path = Settings.Default.FullPath ? Filepath : null;
+            var path = Settings.Default.FullPath ? Filepath : null;
             return string.IsNullOrEmpty(Data.Host) ? path ?? Data.Name : $"{Data.Name} -> {path ?? Data.Host}";
         }
     }
 
+    public string ModuleLabel => IsMissingDelayLoad ? $"{ModuleName} (missing, delay-loaded)" : ModuleName;
     public string Filepath => Data.Filepath;
     public ModuleSearchStrategy Location => Data.Location;
     public override string ToString() => ModuleName;
@@ -131,6 +137,9 @@ public sealed partial class DisplayModuleInfo : ObservableObject, IFilterable
 
     public string Status => Flags switch
     {
+        _ when IsMissingDelayLoad => $"{Data.Name} is delay-loaded and could not be found.\n" +
+            "The importing module can load without it.\n" +
+            $"Features that call functions from {Data.Name} may fail.",
         _ when Flags.HasFlag(ModuleFlag.NotFound) => $"{Data.Name} module could not be found on disk",
         _ when Flags.HasFlag(ModuleFlag.MissingImports) => $"{Filepath} module has missing imports",
         _ when Flags.HasFlag(ModuleFlag.DelayLoad) => $"{Filepath} module is delay-load",
@@ -156,10 +165,7 @@ public sealed partial class DisplayModuleInfo : ObservableObject, IFilterable
     [RelayCommand(CanExecute = nameof(HasFile))]
     private void OpenPeviewer()
     {
-        string path = Settings.Default.PeViewerPath;
-        if (!string.IsNullOrEmpty(path) && !Path.IsPathRooted(path))
-            path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, path);
-
+        var path = Path.Combine(AppContext.BaseDirectory, "peview.exe");
         if (File.Exists(path))
             Process.Start(path, $"\"{Filepath}\"");
         else

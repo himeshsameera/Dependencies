@@ -1,12 +1,12 @@
-using System.Collections.ObjectModel;
-using System.IO;
-using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Dependencies.ClrPh;
 using Dependencies.Properties;
 using Dragablz;
 using Microsoft.Win32;
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Windows;
 
 namespace Dependencies;
 
@@ -26,7 +26,7 @@ public sealed class RecentMenuItem(string path, IRelayCommand<string> openComman
 }
 
 [INotifyPropertyChanged]
-public partial class MainWindow : Window
+public sealed partial class MainWindow : Window
 {
     private About about;
     private UserSettings preferences;
@@ -34,6 +34,7 @@ public partial class MainWindow : Window
 
     public bool IsMaster { get; set; }
     public ObservableCollection<RecentMenuItem> RecentFiles { get; } = [];
+    public static ItemActionCallback CloseTab { get; } = args => (args.DragablzItem.DataContext as DependencyWindow)?.Dispose();
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(RefreshCommand))]
@@ -51,7 +52,7 @@ public partial class MainWindow : Window
     private void PopulateRecentFiles()
     {
         RecentFiles.Clear();
-        foreach (string path in Settings.Default.RecentFiles)
+        foreach (var path in Settings.Default.RecentFiles)
         {
             if (!string.IsNullOrEmpty(path))
                 RecentFiles.Add(new RecentMenuItem(path, OpenNewDependencyWindowCommand));

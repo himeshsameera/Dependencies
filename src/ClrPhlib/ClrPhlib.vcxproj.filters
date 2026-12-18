@@ -9,6 +9,6 @@
     <ClInclude Include="include\ClrPhlib.h" />
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="ClrPhlib.cpp" />
+    <ClCompile Include="main.cpp" />
   </ItemGroup>
 </Project>

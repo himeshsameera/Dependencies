@@ -1,9 +1,9 @@
-using System.Windows;
 using CommunityToolkit.Mvvm.Input;
+using System.Windows;
 
 namespace Dependencies;
 
-public partial class About : Window
+public sealed partial class About : Window
 {
     public About()
     {

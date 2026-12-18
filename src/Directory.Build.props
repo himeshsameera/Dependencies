@@ -24,6 +24,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <CodeAnalysisRuleSet>MinimumRecommendedRules.ruleset</CodeAnalysisRuleSet>
     <PlatformTarget>$(Platform)</PlatformTarget>
+    <ImplicitUsings>enable</ImplicitUsings>
 
     <!-- C++ projects -->
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>

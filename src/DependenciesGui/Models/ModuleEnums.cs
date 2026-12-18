@@ -1,5 +1,3 @@
-using System;
-
 namespace Dependencies;
 
 [Flags]
@@ -15,7 +13,6 @@ public enum ModuleFlag
     NoFlag = 0x00,
 
     DelayLoad = 0x01,
-    ClrReference = 0x02,
     ApiSet = 0x04,
     ApiSetExt = 0x08,
     NotFound = 0x10,

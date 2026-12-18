@@ -1,13 +1,11 @@
-using System.Collections.Generic;
-using System.Collections.ObjectModel;
-using System.IO;
-using System.Linq;
-using System.Windows;
-using System.Windows.Input;
-using System.Windows.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Win32;
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media;
 
 namespace Dependencies;
 
@@ -105,12 +103,12 @@ public sealed partial class SearchFolderViewModel : ObservableObject
 
     private void Move(int offset)
     {
-        int index = SearchFolders.IndexOf(SelectedFolder);
+        var index = SearchFolders.IndexOf(SelectedFolder);
         SearchFolders.Move(index, index + offset);
     }
 }
 
-public partial class SearchFolder : Window
+public sealed partial class SearchFolder : Window
 {
     private readonly DependencyWindow tab;
     public SearchFolderViewModel Folders { get; }
@@ -130,7 +128,7 @@ public partial class SearchFolder : Window
     private void Save()
     {
         var paths = Folders.SearchFolders.Select(item => item.Folder).Where(path => !string.IsNullOrWhiteSpace(path)).ToList();
-        bool changed = !paths.SequenceEqual(tab.CustomSearchFolders) || Folders.WorkingDirectory != tab.WorkingDirectory;
+        var changed = !paths.SequenceEqual(tab.CustomSearchFolders) || Folders.WorkingDirectory != tab.WorkingDirectory;
         Close();
         if (changed)
         {
@@ -158,7 +156,7 @@ public partial class SearchFolder : Window
     {
         if (e.Data.GetData(DataFormats.FileDrop) is string[] paths)
         {
-            foreach (string path in paths.Where(Directory.Exists))
+            foreach (var path in paths.Where(Directory.Exists))
                 Folders.SearchFolders.Add(new SearchFolderItem { Folder = path });
         }
         SearchFoldersList.Background = Brushes.Gainsboro;

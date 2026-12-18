@@ -1,32 +1,43 @@
-using System;
-using System.Collections.Generic;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Dependencies.Properties;
 using System.IO;
-using System.Linq;
-using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using CommunityToolkit.Mvvm.ComponentModel;
-using CommunityToolkit.Mvvm.Input;
-using Dependencies.ClrPh;
-using Dependencies.Properties;
+using System.Windows.Threading;
 
 namespace Dependencies;
 
 [INotifyPropertyChanged]
-public partial class ModuleTreeViewItem : TreeViewItem
+public sealed partial class ModuleTreeViewItem : TreeViewItem
 {
-    internal ModuleTreeViewItem(DisplayModuleInfo module, ModuleTreeViewItem parent = null)
+    internal ModuleTreeViewItem(DisplayModuleInfo listEntry, ModuleTreeViewItem parent = null, ModuleData import = null)
     {
-        Module = module;
+        ListEntry = listEntry;
         ParentModule = parent;
-        Header = DataContext = module;
-        if (module.HasErrors && parent != null)
+
+        // A required import takes precedence in the shared list, but only on its own branch in the tree.
+        Module = listEntry;
+        if (import?.Flags.HasFlag(ModuleFlag.NotFound) == true)
+        {
+            if (import.Flags.HasFlag(ModuleFlag.DelayLoad))
+                Module = new DisplayModuleInfo(import);
+            else
+                listEntry.Flags &= ~ModuleFlag.DelayLoad;
+        }
+
+        Header = DataContext = Module;
+        if (Module.HasErrors && parent != null)
             parent.HasChildErrors = true;
     }
 
     public ModuleTreeViewItem ParentModule { get; }
+    public DisplayModuleInfo ListEntry { get; }
     public DisplayModuleInfo Module { get; }
+    internal bool ChildrenLoaded { get; set; }
+
+    internal bool MatchesListEntry(DisplayModuleInfo entry) => ListEntry == entry && Module.HasErrors == entry.HasErrors;
 
     [ObservableProperty]
     private bool hasChildErrors;
@@ -41,25 +52,24 @@ public partial class ModuleTreeViewItem : TreeViewItem
         }
     }
 
-    internal bool IsRecursive()
+    internal IEnumerable<PeSnapshot> Ancestors()
     {
         for (var node = ParentModule; node != null; node = node.ParentModule)
-        {
-            if (string.Equals(node.Module.Filepath, Module.Filepath, StringComparison.OrdinalIgnoreCase))
-                return true;
-        }
-        return false;
+            yield return node.Module.Data.Image;
     }
+
+    internal bool IsCycle => Ancestors().Contains(Module.Data.Image);
 }
 
 [INotifyPropertyChanged]
-public partial class DependencyWindow : TabItem
+public sealed partial class DependencyWindow : TabItem, IDisposable
 {
+    private static readonly Task<Dispatcher> AnalysisThread = StartAnalysisThread();
     private readonly string filename;
     private readonly Dictionary<ModuleCacheKey, DisplayModuleInfo> modules = new();
+    private CancellationTokenSource refresh;
     private DependencyAnalysis analysis;
-    private DisplayModuleInfo rootModule;
-    private Dictionary<string, ModuleData> rootImports;
+    private int selectionVersion;
     private bool warnedAboutAppV;
 
     [ObservableProperty]
@@ -68,6 +78,19 @@ public partial class DependencyWindow : TabItem
     public ItemCollection Modules => ModulesList.Items;
     public string WorkingDirectory { get; set; }
     public List<string> CustomSearchFolders { get; set; } = [];
+
+    // Serialize all tabs, expansion requests and module lookups on one background thread.
+    private static Task<Dispatcher> StartAnalysisThread()
+    {
+        var ready = new TaskCompletionSource<Dispatcher>(TaskCreationOptions.RunContinuationsAsynchronously);
+        new Thread(() =>
+        {
+            ready.SetResult(Dispatcher.CurrentDispatcher);
+            Dispatcher.Run();
+        })
+        { IsBackground = true, Name = "Dependency analysis" }.Start();
+        return ready.Task;
+    }
 
     public DependencyWindow(string filename)
     {
@@ -79,31 +102,26 @@ public partial class DependencyWindow : TabItem
         InitializeView();
     }
 
+    public void Dispose() => CancelAnalysis();
+
+    private void CancelAnalysis()
+    {
+        refresh?.Cancel();
+        refresh?.Dispose();
+        refresh = null;
+    }
+
     public void InitializeView()
     {
-        // Invalidate pending workers even if the file disappeared during a rebuild.
+        CancelAnalysis();
+        refresh = new CancellationTokenSource();
         analysis = null;
-        rootModule = null;
-        rootImports = null;
+        warnedAboutAppV = false;
         modules.Clear();
         Modules.Clear();
         DllTreeView.Items.Clear();
         UpdateLists(null);
-
-        var cache = new BinaryCache();
-        if (cache.GetBinary(filename) is not { } pe)
-        {
-            StatusBarMessage = File.Exists(filename)
-                ? $"{filename} is not a valid PE-COFF file." : $"{filename} is not present on disk.";
-            MessageBox.Show(StatusBarMessage, "Invalid PE");
-            return;
-        }
-
-        analysis = new DependencyAnalysis(cache, pe, CustomSearchFolders, WorkingDirectory);
-        warnedAboutAppV = false;
-        var flags = analysis.HasManifestError ? ModuleFlag.SXSManifestError : ModuleFlag.NoFlag;
-        rootModule = AddModule(new ModuleData(Path.GetFileName(filename), pe, ModuleSearchStrategy.ROOT, flags));
-        _ = PopulateTreeAsync();
+        _ = PopulateTreeAsync(null, Settings.Default.RecursiveAnalysisByDefault ? RecursiveDepth : 1);
     }
 
     private DisplayModuleInfo AddModule(ModuleData data)
@@ -122,36 +140,75 @@ public partial class DependencyWindow : TabItem
         return module;
     }
 
-    internal ModuleData LoadImport(PeImportDll dll, ModuleData importer)
-    {
-        if (importer == rootModule.Data && rootImports != null)
-            return rootImports.TryGetValue(dll.Name, out var module) ? module : null;
+    private static int RecursiveDepth => Settings.Default.InfiniteDepth
+        ? DependencyTraversal.UnlimitedDepth : Math.Max(1, Settings.Default.TreeDepth);
 
-        var data = analysis.ResolveImport(dll.Name, dll.IsDelayLoad(), importer.Filepath);
-        return data?.Filepath == null ? data : AddModule(data).Data;
-    }
+    private static bool CanAnalyze(ModuleTreeViewItem node) => node?.Module.Data.Image != null && !node.IsCycle;
 
-    private async Task PopulateTreeAsync(ModuleTreeViewItem parent = null, int depth = 0)
+    [RelayCommand(CanExecute = nameof(CanAnalyze))]
+    private Task RecursiveAnalysisAsync(ModuleTreeViewItem node) => PopulateTreeAsync(node, RecursiveDepth);
+
+    private async Task PopulateTreeAsync(ModuleTreeViewItem start, int depth)
     {
-        var current = analysis;
-        var image = (parent?.Module ?? rootModule).Data.Image;
-        StatusBarMessage = $"Analyzing {image.Filepath}";
-        Dictionary<string, ModuleData> imports = new(StringComparer.OrdinalIgnoreCase);
-        string error = null;
+        var token = refresh.Token;
+        var path = start?.Module.Filepath ?? filename;
+        StatusBarMessage = $"Analyzing {path}";
         try
         {
-            await Task.Run(() => current.CollectDependencies(image, imports));
+            var worker = await AnalysisThread;
+            if (start == null)
+            {
+                var folders = CustomSearchFolders.ToArray();
+                var directory = WorkingDirectory;
+                var opened = await worker.InvokeAsync(() => DependencyAnalysis.Open(filename, folders, directory),
+                    DispatcherPriority.Normal, token);
+                token.ThrowIfCancellationRequested();
+                if (opened == null)
+                {
+                    StatusBarMessage = File.Exists(filename)
+                        ? $"{filename} is not a valid PE-COFF file." : $"{filename} is not present on disk.";
+                    MessageBox.Show(StatusBarMessage, "Invalid PE");
+                    return;
+                }
+
+                analysis = opened;
+                start = new ModuleTreeViewItem(AddModule(opened.Root)) { IsExpanded = true };
+                DllTreeView.Items.Add(start);
+            }
+
+            var current = analysis;
+            var image = start.Module.Data.Image;
+            var ancestors = start.Ancestors().ToArray();
+            var nodes = new Dictionary<PeSnapshot, ModuleTreeViewItem> { [image] = start };
+            string error = null;
+            await worker.InvokeAsync(() =>
+            {
+                foreach (var result in current.Analyze(image, depth, ancestors, token))
+                {
+                    error ??= result.Error;
+                    // Keep the walk on the worker. Only touch WPF controls on their dispatcher.
+                    Dispatcher.Invoke(() => PopulateChildren(nodes, result), DispatcherPriority.Background, token);
+                }
+            }, DispatcherPriority.Normal, token);
+
+            if (!token.IsCancellationRequested)
+                StatusBarMessage = error == null ? $"Loaded {path}." : $"Incomplete analysis of {path}. {error}";
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // A refresh superseded this request.
         }
         catch (Exception ex)
         {
-            // Keep native imports already found if reading CLR metadata fails.
-            error = ex.Message;
+            if (!token.IsCancellationRequested)
+                StatusBarMessage = $"Incomplete analysis of {path}. {ex.Message}";
         }
+    }
 
-        // A refresh may have started a new analysis while this worker was running.
-        if (current != analysis)
-            return;
-
+    private void PopulateChildren(Dictionary<PeSnapshot, ModuleTreeViewItem> nodes, DependencyResult result)
+    {
+        var parent = nodes[result.Image];
+        var imports = result.Imports;
         if (!warnedAboutAppV && (imports.ContainsKey("AppvIsvSubsystems32.dll") || imports.ContainsKey("AppvIsvSubsystems64.dll")))
         {
             warnedAboutAppV = true;
@@ -159,42 +216,31 @@ public partial class DependencyWindow : TabItem
                 "App-V ISV disclaimer");
         }
 
-        if (parent == null)
+        if (!parent.ChildrenLoaded)
         {
-            rootImports = imports;
-            parent = new ModuleTreeViewItem(rootModule);
-            DllTreeView.Items.Add(parent);
-            parent.IsExpanded = true;
-        }
-        else
-        {
+            parent.Expanded -= ExpandOnDemand;
             parent.Items.Clear();
-        }
-
-        foreach (var data in imports.Values)
-        {
-            bool first = !modules.ContainsKey(new ModuleCacheKey(data.Name, data.Filepath));
-            var node = new ModuleTreeViewItem(AddModule(data), parent);
-            parent.Items.Add(node);
-
-            if (node.IsRecursive() || (data.Imports.Count == 0 && !data.IsClr))
-                continue;
-
-            bool recurse = Settings.Default.TreeBuildBehaviour switch
+            parent.Module.Dependencies = result;
+            foreach (var data in imports.Values)
             {
-                nameof(TreeBuildMode.Recursive) => true,
-                nameof(TreeBuildMode.RecursiveOnlyOnDirectImports) => (data.Flags & (ModuleFlag.ApiSet | ModuleFlag.DelayLoad)) == 0,
-                _ => false
-            };
-
-            // A placeholder keeps the expander visible until the first expansion.
-            node.Items.Add(new TreeViewItem());
-            if (first && recurse && depth < Settings.Default.TreeDepth)
-                _ = PopulateTreeAsync(node, depth + 1);
-            else
-                node.Expanded += ExpandOnDemand;
+                var node = new ModuleTreeViewItem(AddModule(data), parent, data);
+                parent.Items.Add(node);
+                if ((data.Imports.Count > 0 || data.IsClr) && !node.IsCycle)
+                {
+                    // Keep unvisited and repeated branches available for manual expansion.
+                    node.Items.Add(new TreeViewItem());
+                    node.Expanded += ExpandOnDemand;
+                }
+            }
+            parent.ChildrenLoaded = true;
         }
-        StatusBarMessage = error == null ? $"Loaded {image.Filepath}." : $"Incomplete analysis of {image.Filepath}. {error}";
+
+        // Match the worker's first occurrence of each image without rebuilding open branches.
+        foreach (ModuleTreeViewItem child in parent.Items)
+        {
+            if (child.Module.Data.Image is { } image)
+                nodes.TryAdd(image, child);
+        }
     }
 
     private void ExpandOnDemand(object sender, RoutedEventArgs e)
@@ -202,7 +248,7 @@ public partial class DependencyWindow : TabItem
         if (sender is ModuleTreeViewItem node && node == e.OriginalSource)
         {
             node.Expanded -= ExpandOnDemand;
-            _ = PopulateTreeAsync(node);
+            _ = PopulateTreeAsync(node, 1);
         }
     }
 
@@ -225,19 +271,48 @@ public partial class DependencyWindow : TabItem
 
     private void UpdateLists(DisplayModuleInfo selected, DisplayModuleInfo parent = null)
     {
+        var version = ++selectionVersion;
+        ImportList.Items.Clear();
         if (selected == null)
         {
-            ImportList.Items.Clear();
             ExportList.Items.Clear();
             return;
         }
 
-        if (parent == null)
-            ImportList.SetRootImports(selected.Data, this);
-        else
-            ImportList.SetImports(selected.Data, parent.Data);
-
         ExportList.SetExports(selected.Data.Exports);
+        if (parent != null)
+            ImportList.SetImports(selected.Data, parent.Dependencies);
+        else if (selected.Data.Imports.Count > 0)
+            _ = ShowImportsAsync(selected, version);
+    }
+
+    private async Task ShowImportsAsync(DisplayModuleInfo selected, int version)
+    {
+        if (selected.Dependencies == null)
+        {
+            var current = analysis;
+            var token = refresh.Token;
+            try
+            {
+                var worker = await AnalysisThread;
+                var result = await worker.InvokeAsync(() => current.GetDependencies(selected.Data.Image),
+                    DispatcherPriority.Normal, token);
+                if (token.IsCancellationRequested || version != selectionVersion)
+                    return;
+
+                selected.Dependencies = result;
+                foreach (var dll in selected.Data.Imports)
+                {
+                    if (result.Imports.TryGetValue(dll.Name, out var module) && module.Filepath != null)
+                        AddModule(module);
+                }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                return;
+            }
+        }
+        ImportList.SetRootImports(selected.Dependencies);
     }
 
     [RelayCommand]
@@ -267,7 +342,7 @@ public partial class DependencyWindow : TabItem
     [RelayCommand]
     private void FindModuleInTree(DisplayModuleInfo module)
     {
-        var node = EnumerateNodes().FirstOrDefault(item => item.Module == module);
+        var node = EnumerateNodes().FirstOrDefault(item => item.MatchesListEntry(module));
         if (node == null)
             return;
 

@@ -1,6 +1,6 @@
-using System.ComponentModel;
 using Dependencies.ClrPh;
 using Dependencies.Properties;
+using System.ComponentModel;
 
 namespace Dependencies;
 
@@ -15,6 +15,7 @@ public sealed class DisplayPeImport : DisplaySymbol
         this.import = import;
         this.modulePath = modulePath;
         StatusIcon = found ? IconKind.Found : IconKind.Missing;
+        AdditionalStatusIcon = import.DelayImport ? IconKind.DelayLoad : null;
         if (!found)
             Type = 1;
         PropertyChangedEventManager.AddHandler(Settings.Default, FullPathChanged, nameof(Settings.FullPath));

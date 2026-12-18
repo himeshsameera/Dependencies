@@ -18,77 +18,50 @@
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto" />
       <RowDefinition Height="Auto" />
-      <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
       <RowDefinition Height="Auto" />
     </Grid.RowDefinitions>
 
-    <!-- Previewer Path selection -->
-    <Label Content="Peviewer path:"
-           Margin="5"
-           Grid.Column="0"
-           Grid.Row="0"
-           HorizontalAlignment="Left"
-           VerticalAlignment="Center" />
+    <CheckBox Grid.Row="0"
+              Grid.ColumnSpan="2"
+              Margin="10 5"
+              Content="Recursive analisys by default"
+              IsChecked="{Binding Preferences.RecursiveAnalysisByDefault}" />
 
-    <Grid Margin="5"
-          Grid.Row="0"
-          Grid.Column="1">
-
-      <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="*" />
-        <ColumnDefinition Width="Auto" />
-      </Grid.ColumnDefinitions>
-
-      <TextBox Grid.Column="0"
-               Text="{Binding Preferences.PeViewerPath}"
-               TextWrapping="Wrap"
-               VerticalContentAlignment="Center" />
-
-      <Button Margin="2 0 0 0"
-              Grid.Column="1"
-              Width="30"
-              Content="..."
-              Command="{Binding Preferences.BrowseCommand}" />
-    </Grid>
-
-
-    <!-- Tree build behaviour selection -->
     <Label Margin="5"
            Grid.Row="1"
            Grid.Column="0"
-           Content="Tree build behaviour:"
-           HorizontalAlignment="Left"
+           Content="Recursive analisys depth"
+           Target="{Binding ElementName=TreeDepthValue}"
            VerticalAlignment="Center" />
 
-    <ComboBox x:Name="TreeBuildCombo"
-              Margin="5"
-              Grid.Row="1"
-              Grid.Column="1"
-              ItemsSource="{Binding Preferences.TreeModes}"
-              SelectedItem="{Binding Preferences.TreeMode}" />
-
-    <!-- Tree depth -->
-    <Label Margin="5"
-           Grid.Row="2"
-           Grid.Column="0"
-           Content="Tree depth:"
-           HorizontalAlignment="Left"
-           VerticalAlignment="Center" />
-
-    <TextBox Name="TreeDepthValue"
-             PreviewTextInput="NumericOnly"
-             Grid.Row="2"
-             Grid.Column="1"
-             Margin="5"
-             Text="{Binding Preferences.TreeDepth}"
-             TextWrapping="Wrap"
-             VerticalContentAlignment="Center" />
-
+    <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" Margin="5">
+      <TextBox Name="TreeDepthValue"
+               Width="90"
+               PreviewTextInput="NumericOnly"
+               Text="{Binding Preferences.TreeDepth, UpdateSourceTrigger=PropertyChanged}"
+               ToolTip="Levels below the starting module. A depth of 1 loads its direct dependencies."
+               VerticalContentAlignment="Center">
+        <TextBox.Style>
+          <Style TargetType="TextBox">
+            <Style.Triggers>
+              <DataTrigger Binding="{Binding Preferences.InfiniteDepth}" Value="True">
+                <Setter Property="IsEnabled" Value="False" />
+                <Setter Property="Background" Value="{DynamicResource {x:Static SystemColors.ControlBrushKey}}" />
+              </DataTrigger>
+            </Style.Triggers>
+          </Style>
+        </TextBox.Style>
+      </TextBox>
+      <CheckBox Margin="12 0 0 0"
+                VerticalAlignment="Center"
+                Content="infinite"
+                IsChecked="{Binding Preferences.InfiniteDepth}" />
+    </StackPanel>
 
     <!-- Font family selection -->
     <Label Margin="5"
-           Grid.Row="3"
+           Grid.Row="2"
            Grid.Column="0"
            Content="Font family:"
            HorizontalAlignment="Left"
@@ -98,7 +71,7 @@
              ItemsSource="{Binding Preferences.FontChoices}"
              SelectedItem="{Binding Preferences.SelectedFont}"
              Margin="5"
-             Grid.Row="3"
+             Grid.Row="2"
              Grid.Column="1">
       <ListBox.ItemTemplate>
         <DataTemplate>
@@ -109,7 +82,7 @@
 
 
     <!-- Buttons -->
-    <StackPanel Grid.Row="4"
+    <StackPanel Grid.Row="3"
                 Grid.Column="1"
                 Orientation="Horizontal"
                 HorizontalAlignment="Right">

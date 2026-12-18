@@ -1,7 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.IO;
-using System.Linq;
 using Dependencies.ClrPh;
 
 namespace Dependencies;
@@ -12,10 +8,13 @@ public sealed class ModuleResolution(PeSnapshot module, ModuleSearchStrategy str
     internal static ModuleResolution Missing { get; } = new(null, ModuleSearchStrategy.NOT_FOUND, null);
     internal static ModuleResolution WithoutHost { get; } = new(null, ModuleSearchStrategy.ApiSetWithoutHost, null);
     internal static ModuleResolution ArchitectureMismatch { get; } = new(null, ModuleSearchStrategy.ArchitectureMismatch, null);
+    internal static ModuleResolution OptionalClrImport { get; } = new(null, ModuleSearchStrategy.OptionalClrImport, null);
 
     public PeSnapshot Module { get; } = module;
     public ModuleSearchStrategy Strategy { get; } = strategy;
     public string Filepath { get; } = filepath;
+    public bool IsMissingOptionalImport =>
+        Strategy is ModuleSearchStrategy.ApiSetWithoutHost or ModuleSearchStrategy.OptionalClrImport;
 }
 
 /// <summary>Search state shared by all imports of one application, independent of its PE mapping.</summary>
@@ -66,11 +65,12 @@ public sealed class ModuleResolver
             name += ".dll";
 
         // The immediate importer selects the host. The application still controls the DLL search.
-        string host = LookupApiSetLibrary(name, importerPath ?? rootPath);
+        importerPath ??= rootPath;
+        var host = LookupApiSetLibrary(name, importerPath);
         if (host == "")
             return isRequired ? ModuleResolution.Missing : ModuleResolution.WithoutHost;
 
-        string declaringAssembly = isManaged ? importerPath : null;
+        var declaringAssembly = isManaged ? importerPath : null;
         var result = FindModule(host ?? name, declaringAssembly, host != null);
 
         // P/Invoke probes the literal name first. Relative names can include dots.
@@ -81,6 +81,15 @@ public sealed class ModuleResolver
         {
             return FindModule(name + ".dll", declaringAssembly, false);
         }
+
+        // WindowsBase retains rights-management P/Invokes for a helper that .NET Desktop
+        // doesn't ship. Keep the metadata and any real match supplied by the application.
+        if (result.Strategy == ModuleSearchStrategy.NOT_FOUND && !isRequired && isManaged &&
+            name.Equals("PresentationHost_cor3.dll", StringComparison.OrdinalIgnoreCase) &&
+            cache.GetBinary(declaringAssembly) is { AssemblyName: "WindowsBase" } importer &&
+            importer.AssemblyFullName.EndsWith(", PublicKeyToken=31bf3856ad364e35", StringComparison.Ordinal))
+            return ModuleResolution.OptionalClrImport;
+
         return result;
     }
 
@@ -111,7 +120,7 @@ public sealed class ModuleResolver
 
         ModuleResolution ProbeFolders(IEnumerable<string> folders, ModuleSearchStrategy strategy)
         {
-            foreach (string folder in folders)
+            foreach (var folder in folders)
             {
                 if (Probe(folder, strategy) is { } result)
                     return result;
@@ -134,11 +143,11 @@ public sealed class ModuleResolver
 
         if (declaringAssembly != null)
         {
-            string runtime = FindPe.GetFrameworkProbeDirectory(cache.GetBinary(declaringAssembly), name, Processor);
+            var runtime = FindPe.GetFrameworkProbeDirectory(cache.GetBinary(declaringAssembly), name, Processor);
             if (Probe(runtime, ModuleSearchStrategy.ClrRuntime) is { } framework)
                 return framework;
 
-            string directory = Path.GetDirectoryName(FindPe.GetClrAssemblyPath(Processor, declaringAssembly));
+            var directory = Path.GetDirectoryName(FindPe.GetClrAssemblyPath(Processor, declaringAssembly));
             if (!string.Equals(directory, applicationDirectory, StringComparison.OrdinalIgnoreCase) &&
                 Probe(directory, ModuleSearchStrategy.ApplicationDirectory, allowNetmodules: true) is { } local)
                 return local;

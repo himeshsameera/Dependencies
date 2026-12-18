@@ -1,6 +1,3 @@
-using System;
-using System.IO;
-using System.Linq;
 using System.Text.RegularExpressions;
 
 namespace Dependencies;
@@ -19,13 +16,13 @@ public static class SxsSearcher
         name = name.ToLowerInvariant();
         foreach (var variant in new[] { ShortName(name, 40), ShortName(name, 64), name }.Distinct())
         {
-            string prefix = $"{processor}_{variant}_{token}_{version.Major}.{version.Minor}";
+            var prefix = $"{processor}_{variant}_{token}_{version.Major}.{version.Minor}";
             var pattern = new Regex($@"^{Regex.Escape(prefix)}\.(\d+)\.(\d+)_([\w-]+)_[a-f0-9]+\.manifest$",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
             string best = null;
             (int Build, int Patch) highest = (-1, -1);
-            foreach (string path in Directory.EnumerateFiles(WinSxsManifestDir, prefix + ".*.manifest"))
+            foreach (var path in Directory.EnumerateFiles(WinSxsManifestDir, prefix + ".*.manifest"))
             {
                 var match = pattern.Match(Path.GetFileName(path));
                 if (!match.Success || !MatchesLanguage(language, match.Groups[3].Value) ||

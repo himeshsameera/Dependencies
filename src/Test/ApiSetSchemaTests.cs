@@ -5,7 +5,7 @@ namespace Dependencies.Test;
 
 [TestFixture]
 [Parallelizable(ParallelScope.All)]
-public class ApiSetSchemaTests
+public sealed class ApiSetSchemaTests
 {
     [Test]
     public void CanLookUpEverySystemContract()
@@ -22,7 +22,7 @@ public class ApiSetSchemaTests
     {
         var schema = PeSnapshot.Read(TestEnvironment.TestDataPath("apisetschema.v6.dll"), PeReadOptions.ApiSetSchema).ApiSetSchema;
 
-        Assert.That(schema.Lookup("API-MS-WIN-CORE-FILE-L1-1-0"), Is.EqualTo(new[] { "kernelbase.dll" }));
+        Assert.That(schema.Lookup("API-MS-WIN-CORE-FILE-L1-1-0"), Is.EqualTo(["kernelbase.dll"]));
         Assert.That(schema.Lookup("api-ms-win-core-file-l1-10-0"), Is.Null);
     }
 

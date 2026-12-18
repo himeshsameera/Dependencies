@@ -1,13 +1,8 @@
-using System;
-using System.Linq;
-using System.Collections.Generic;
-using System.Xml;
-using System.Xml.Linq;
-using System.IO;
+using LibSxS.Delta;
 using System.Text;
 using System.Text.RegularExpressions;
-
-using LibSxS.Delta;
+using System.Xml;
+using System.Xml.Linq;
 using IOPath = System.IO.Path;
 
 namespace Dependencies;
@@ -24,14 +19,14 @@ public sealed class SxsEntry
 
     internal SxsEntry(XElement identity, XElement file, string folder, string processorArch)
     {
-        string relativePath = (string)file.Attribute("name") ?? throw new XmlException("File name is missing.");
+        var relativePath = (string)file.Attribute("name") ?? throw new XmlException("File name is missing.");
         if (string.IsNullOrEmpty(processorArch))
             processorArch = (string)identity?.Attribute("processorArchitecture");
 
         try
         {
             Name = IOPath.GetFileName(relativePath);
-            string loadFrom = (string)file.Attribute("loadFrom");
+            var loadFrom = (string)file.Attribute("loadFrom");
             Path = string.IsNullOrEmpty(loadFrom)
                 ? IOPath.Combine(folder, relativePath)
                 : ResolveLoadFrom(folder, Name, loadFrom, processorArch);
@@ -50,12 +45,12 @@ public sealed class SxsEntry
 
     private static string ResolveLoadFrom(string folder, string name, string loadFrom, string processorArch)
     {
-        string target = Environment.ExpandEnvironmentVariables(loadFrom);
+        var target = Environment.ExpandEnvironmentVariables(loadFrom);
         // Windows appends the DLL name only when loadFrom ends in a path separator.
         if (target.EndsWith(@"\", StringComparison.Ordinal) || target.EndsWith("/", StringComparison.Ordinal))
             target = IOPath.Combine(target, name);
 
-        string path = IOPath.GetFullPath(IOPath.Combine(folder, target));
+        var path = IOPath.GetFullPath(IOPath.Combine(folder, target));
         // GetFullPath on modern .NET also accepts paths that Windows cannot open.
         if (path.AsSpan(IOPath.GetPathRoot(path).Length).ContainsAny("<>:\"|?*"))
             return UnresolvedPath;
@@ -63,7 +58,7 @@ public sealed class SxsEntry
         // Resolve System32 as the x86 target would see it under WOW64.
         if (string.Equals(processorArch, "x86", StringComparison.OrdinalIgnoreCase))
         {
-            string system = Environment.SystemDirectory + IOPath.DirectorySeparatorChar;
+            var system = Environment.SystemDirectory + IOPath.DirectorySeparatorChar;
             if (path.StartsWith(system, StringComparison.OrdinalIgnoreCase))
                 return IOPath.Combine(Environment.GetFolderPath(Environment.SpecialFolder.SystemX86), path.Substring(system.Length));
         }
@@ -88,24 +83,24 @@ public static class SxsManifest
 
     private static SxsEntries ResolveAssembly(XElement identity, string folder, string executable, string processor)
     {
-        string name = (string)identity.Attribute("name") ?? throw new XmlException("Assembly name is missing.");
+        var name = (string)identity.Attribute("name") ?? throw new XmlException("Assembly name is missing.");
         if (identity.Attribute("publicKeyToken") is { } token &&
             Version.TryParse((string)identity.Attribute("version"), out var version))
         {
-            string arch = ((string)identity.Attribute("processorArchitecture"))?.ToLowerInvariant() switch
+            var arch = ((string)identity.Attribute("processorArchitecture"))?.ToLowerInvariant() switch
             {
                 null or "*" or "$(build.arch)" => processor,
                 "amd64" or "x86" or "wow64" or "msil" or "arm" or "arm64" => identity.Attribute("processorArchitecture").Value,
                 _ => null
             };
 
-            string manifest = arch == null ? null : SxsSearcher.FindManifest(arch, name, token.Value, version,
+            var manifest = arch == null ? null : SxsSearcher.FindManifest(arch, name, token.Value, version,
                 (string)identity.Attribute("language"));
             if (manifest != null)
             {
                 var directory = Path.GetFileNameWithoutExtension(manifest);
-                string local = Path.Combine(folder, executable + ".local", directory);
-                string content = Directory.Exists(local) ? local : Path.Combine(SxsSearcher.WinSxsDir, directory);
+                var local = Path.Combine(folder, executable + ".local", directory);
+                var content = Directory.Exists(local) ? local : Path.Combine(SxsSearcher.WinSxsDir, directory);
                 return ReadDependencies(manifest, content, executable, processor);
             }
         }
@@ -113,7 +108,7 @@ public static class SxsManifest
         // Probe a private DLL before its manifest, first beside the application and then in its named subfolder.
         foreach (var directory in new[] { folder, Path.Combine(folder, name) })
         {
-            string path = Path.Combine(directory, name);
+            var path = Path.Combine(directory, name);
             if (File.Exists(path))
                 return [new SxsEntry(Path.GetFileName(path), path)];
             if (File.Exists(path + ".dll"))
@@ -155,7 +150,7 @@ public static class SxsManifest
     public static string ReadManifest(Stream stream)
     {
         // LibSxS rewrites some uncompressed XML, so only pass it DCM v1 manifests.
-        bool isDcm = stream.ReadByte() == 'D' && stream.ReadByte() == 'C' &&
+        var isDcm = stream.ReadByte() == 'D' && stream.ReadByte() == 'C' &&
                      stream.ReadByte() == 'M' && stream.ReadByte() == 1;
         stream.Position = 0;
 
@@ -166,13 +161,13 @@ public static class SxsManifest
 
     public static XDocument ParseSxsManifest(Stream stream, string processor)
     {
-        XmlNamespaceManager nsmgr = new XmlNamespaceManager(new NameTable());
+        var nsmgr = new XmlNamespaceManager(new NameTable());
         nsmgr.AddNamespace(string.Empty, "urn:schemas-microsoft-com:asm.v1");
         nsmgr.AddNamespace("asmv3", AssemblyV3.NamespaceName);
-        XmlParserContext context = new XmlParserContext(null, nsmgr, null, XmlSpace.Preserve);
+        var context = new XmlParserContext(null, nsmgr, null, XmlSpace.Preserve);
 
-        string manifest = Regex.Replace(ReadManifest(stream), "\"\"([\\w.]*)\"\"", "\"$1\"") // Remove double quotes. Example: name=""Example"" => name="Example"
-            // Replace SXS macros with default values to avoid XmlTextReader errors.
+        var manifest = Regex.Replace(ReadManifest(stream), "\"\"([\\w.]*)\"\"", "\"$1\"") // Remove double quotes. Example: name=""Example"" => name="Example"
+                                                                                          // Replace SXS macros with default values to avoid XmlTextReader errors.
             .Replace("SXS_PROCESSOR_ARCHITECTURE", $"\"{processor}\"")
             .Replace("SXS_ASSEMBLY_VERSION", "\"\"")
             .Replace("SXS_ASSEMBLY_NAME", "\"\"")
@@ -193,15 +188,15 @@ public static class SxsManifest
 
     public static SxsEntries GetSxsEntries(PeSnapshot image, string processor = null)
     {
-        string folder = Path.GetDirectoryName(image.Filepath);
-        string executable = Path.GetFileName(image.Filepath);
-        string external = image.Filepath + ".manifest";
+        var folder = Path.GetDirectoryName(image.Filepath);
+        var executable = Path.GetFileName(image.Filepath);
+        var external = image.Filepath + ".manifest";
         try
         {
             if (File.Exists(external))
                 return ReadDependencies(external, folder, executable, processor ?? FindPe.GetTargetProcessor(image));
 
-            string manifest = image.Manifest;
+            var manifest = image.Manifest;
             if (manifest.Length == 0)
                 return [];
 

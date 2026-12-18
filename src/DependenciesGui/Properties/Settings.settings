@@ -11,11 +11,11 @@
     <Setting Name="FullPath" Type="System.Boolean" Scope="User">
       <Value Profile="(Default)">True</Value>
     </Setting>
-    <Setting Name="PeViewerPath" Type="System.String" Scope="User">
-      <Value Profile="(Default)">peview.exe</Value>
+    <Setting Name="RecursiveAnalysisByDefault" Type="System.Boolean" Scope="User">
+      <Value Profile="(Default)">False</Value>
     </Setting>
-    <Setting Name="TreeBuildBehaviour" Type="System.String" Scope="User">
-      <Value Profile="(Default)">ChildOnly</Value>
+    <Setting Name="InfiniteDepth" Type="System.Boolean" Scope="User">
+      <Value Profile="(Default)">True</Value>
     </Setting>
     <Setting Name="Font" Type="System.String" Scope="User">
       <Value Profile="(Default)">Courier New</Value>

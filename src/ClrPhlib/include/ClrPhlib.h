@@ -28,7 +28,7 @@ inline BOOLEAN NTAPI AddKnownDll(PPH_STRINGREF name, PPH_STRINGREF type, PVOID c
     return TRUE;
 }
 
-public ref class Phlib
+public ref class Phlib abstract sealed
 {
 public:
     // Architecture of the running analyzer.

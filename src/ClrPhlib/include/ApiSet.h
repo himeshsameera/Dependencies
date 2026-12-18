@@ -6,25 +6,25 @@
 ///////////////////////////////////////////////////////////////////////////////
 // ApiSet v2
 
-struct API_SET_VALUE_ENTRY_REDIRECTION_V2 {
+struct API_SET_VALUE_ENTRY_REDIRECTION_V2 final {
     ULONG  NameOffset;
     USHORT NameLength;
     ULONG  ValueOffset;
     USHORT ValueLength;
 };
 
-struct API_SET_VALUE_ENTRY_V2 {
+struct API_SET_VALUE_ENTRY_V2 final {
     ULONG NumberOfRedirections;
     API_SET_VALUE_ENTRY_REDIRECTION_V2 Redirections[ANYSIZE_ARRAY];
 };
 
-struct API_SET_NAMESPACE_ENTRY_V2 {
+struct API_SET_NAMESPACE_ENTRY_V2 final {
     ULONG NameOffset;
     ULONG NameLength;
     ULONG DataOffset; // ===> _API_SET_VALUE_ENTRY_V2
 };
 
-struct API_SET_NAMESPACE_V2 {
+struct API_SET_NAMESPACE_V2 final {
     ULONG Version;
     ULONG Count;
     API_SET_NAMESPACE_ENTRY_V2 Array[ANYSIZE_ARRAY];
@@ -33,21 +33,16 @@ struct API_SET_NAMESPACE_V2 {
 ///////////////////////////////////////////////////////////////////////////////
 // ApiSet v4
 
-struct API_SET_VALUE_ENTRY_REDIRECTION_V4 {
-    ULONG Flags;
-    ULONG NameOffset;
-    ULONG NameLength;
-    ULONG ValueOffset;
-    ULONG ValueLength;
-};
+// The pinned phnt header defines the v6 layout. Its value record is also used in v4.
+static_assert(sizeof(API_SET_VALUE_ENTRY) == 5 * sizeof(ULONG));
 
-struct API_SET_VALUE_ENTRY_V4 {
+struct API_SET_VALUE_ENTRY_V4 final {
     ULONG Flags;
     ULONG NumberOfRedirections;
-    API_SET_VALUE_ENTRY_REDIRECTION_V4 Redirections[ANYSIZE_ARRAY];
+    API_SET_VALUE_ENTRY Redirections[ANYSIZE_ARRAY];
 };
 
-struct API_SET_NAMESPACE_ENTRY_V4 {
+struct API_SET_NAMESPACE_ENTRY_V4 final {
     ULONG Flags;
     ULONG NameOffset;
     ULONG NameLength;
@@ -56,7 +51,7 @@ struct API_SET_NAMESPACE_ENTRY_V4 {
     ULONG DataOffset; // ===> _API_SET_VALUE_ENTRY_V4
 };
 
-struct API_SET_NAMESPACE_V4 {
+struct API_SET_NAMESPACE_V4 final {
     ULONG Version;
     ULONG Size;
     ULONG Flags;
@@ -65,44 +60,14 @@ struct API_SET_NAMESPACE_V4 {
 };
 
 ///////////////////////////////////////////////////////////////////////////////
-// ApiSet v6
 
-struct API_SET_NAMESPACE_ENTRY_V6 {
-    ULONG Flags;
-    ULONG NameOffset;
-    ULONG NameLength;
-    ULONG HashedLength;
-    ULONG ValueOffset;
-    ULONG ValueCount;
-};
-
-struct API_SET_VALUE_ENTRY_V6 {
-    ULONG Flags;
-    ULONG NameOffset;
-    ULONG NameLength;
-    ULONG ValueOffset;
-    ULONG ValueLength;
-};
-
-struct API_SET_NAMESPACE_V6 {
-    ULONG Version;
-    ULONG Size;
-    ULONG Flags;
-    ULONG Count;
-    ULONG EntryOffset;
-    ULONG HashOffset;
-    ULONG HashFactor;
-};
-
-///////////////////////////////////////////////////////////////////////////////
-
-struct DEPENDENCIES_API_SET_NAMESPACE {
+struct DEPENDENCIES_API_SET_NAMESPACE final {
     union
     {
         ULONG Version;
         API_SET_NAMESPACE_V2 ApiSetNameSpaceV2;
         API_SET_NAMESPACE_V4 ApiSetNameSpaceV4;
-        API_SET_NAMESPACE_V6 ApiSetNameSpaceV6;
+        API_SET_NAMESPACE ApiSetNameSpaceV6;
     };
 };
 
@@ -112,7 +77,7 @@ using namespace System;
 using namespace System::Collections::Generic;
 
 // Keep the host list for schema dumps and retain the importer for resolution.
-public ref class ApiSetTarget : List<String^>
+public ref class ApiSetTarget sealed : List<String^>
 {
 public:
     String^ GetHost(String^ importer)
@@ -208,7 +173,7 @@ public:
 //      * Quarkslab blog posts
 //              https://blog.quarkslab.com/runtime-dll-name-resolution-apisetschema-part-i.html
 //              https://blog.quarkslab.com/runtime-dll-name-resolution-apisetschema-part-ii.html
-struct ApiSetSchemaParser
+struct ApiSetSchemaParser final
 {
     static ApiSetSchema^ Parse(const DEPENDENCIES_API_SET_NAMESPACE* apiSetMap)
     {
@@ -258,15 +223,15 @@ private:
         return schema;
     }
 
-    static ApiSetSchema^ GetV6Schema(const API_SET_NAMESPACE_V6* map)
+    static ApiSetSchema^ GetV6Schema(const API_SET_NAMESPACE* map)
     {
         auto const base = reinterpret_cast<ULONG_PTR>(map);
         auto const schema = gcnew V6ApiSetSchema();
-        const auto* entries = reinterpret_cast<const API_SET_NAMESPACE_ENTRY_V6*>(base + map->EntryOffset);
+        const auto* entries = reinterpret_cast<const API_SET_NAMESPACE_ENTRY*>(base + map->EntryOffset);
         for (const auto& entry : std::span(entries, map->Count))
         {
             auto targets = gcnew ApiSetTarget();
-            const auto* values = reinterpret_cast<const API_SET_VALUE_ENTRY_V6*>(base + entry.ValueOffset);
+            const auto* values = reinterpret_cast<const API_SET_VALUE_ENTRY*>(base + entry.ValueOffset);
             for (const auto& value : std::span(values, entry.ValueCount))
                 AddApiSetMapping(targets, base, value);
 

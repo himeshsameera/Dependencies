@@ -1,9 +1,8 @@
-using System;
-using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Dependencies.ClrPh;
 using Dependencies.Properties;
+using System.ComponentModel;
 
 namespace Dependencies;
 
@@ -28,6 +27,7 @@ public abstract partial class DisplaySymbol : ObservableObject, IFilterable
     public int Type { get; protected init; }
     public IconKind Icon { get; }
     public IconKind StatusIcon { get; protected init; }
+    public IconKind? AdditionalStatusIcon { get; protected init; }
     public string Name => Settings.Default.Undecorate ? undecorated : decorated;
     public virtual string FilterName => Name;
 

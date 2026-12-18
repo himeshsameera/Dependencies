@@ -33,13 +33,22 @@ Each GUI tab keeps parsed module information in memory and releases the files af
 You can rebuild a DLL while the tab is open. Press F5 to read the updated files.
 The CLI also keeps data in memory for one run and accepts the legacy `-cache` switch for compatibility.
 
+With `-json`, the `-manifest` command returns the embedded XML as a string in `Manifest`, or an empty string if no manifest exists.
+The `-apisets` and `-apisetsdll` commands return a `Schema` array. Each entry contains the contract name in `Key`
+and an array of host DLL names in `Value`.
+
 Press F10 to toggle between the original symbols and names decoded by LLVM.
 Import matching always uses the original names and ordinals.
 
-## GUI dependency tree build options
-* `ChildOnly` (default): only process PE child imports and nothing beyond.
-* `RecursiveOnlyOnDirectImports`: do not process delay load DLLs.
-* `Recursive`: Full recursive analysis. Very resource hungry.
+## GUI dependency tree
+
+Opening a file loads its direct dependencies. Expand a module to load its children on demand.
+To analyze a whole branch, right-click any module, including the root, and choose **Recursive analisys**.
+The scan includes delay-loaded dependencies and leaves the tree's expansion state unchanged.
+
+Under **Options > Properties**, enable **Recursive analisys by default** to run a scan when opening or refreshing a file.
+Both manual and automatic scans use the same depth setting. Clear **infinite** to limit the number of levels
+below the starting module. A depth of 1 loads direct dependencies, and 2 also loads their children.
 
 ## How to build
 

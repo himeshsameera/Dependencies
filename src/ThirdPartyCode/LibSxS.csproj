@@ -4,6 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <NoWarn>$(NoWarn);CA2022</NoWarn>
     <LibSxSSources>$(ThirdPartySourcesDir)\MobilePackageGen\src\LibSxS\**\*.cs</LibSxSSources>
   </PropertyGroup>
 

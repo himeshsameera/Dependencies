@@ -35,7 +35,7 @@
 
         <TreeView.InputBindings>
           <KeyBinding Gesture="Ctrl+M" Command="{Binding FindModuleInListCommand}"
-                      CommandParameter="{Binding SelectedItem.Module, ElementName=DllTreeView}" />
+                      CommandParameter="{Binding SelectedItem.ListEntry, ElementName=DllTreeView}" />
           <KeyBinding Gesture="Ctrl+C" Command="{Binding SelectedItem.Module.CopyFilePathCommand, ElementName=DllTreeView}" />
           <KeyBinding Gesture="Ctrl+Shift+C" Command="{Binding SelectedItem.Module.CopyFileCommand, ElementName=DllTreeView}" />
           <KeyBinding Gesture="Alt+Enter" Command="{Binding SelectedItem.Module.OpenPeviewerCommand, ElementName=DllTreeView}" />
@@ -46,12 +46,15 @@
           <ContextMenu x:Key="TreeItemContextMenu" DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
             <MenuItem Header="Highlight Matching Module In List"
                       Command="{Binding PlacementTarget.Tag.FindModuleInListCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
-                      CommandParameter="{Binding}" InputGestureText="Ctrl+M" />
+                      CommandParameter="{Binding PlacementTarget.ListEntry, RelativeSource={RelativeSource AncestorType=ContextMenu}}" InputGestureText="Ctrl+M" />
             <Separator />
             <MenuItem Header="Copy File Path" Command="{Binding CopyFilePathCommand}" InputGestureText="Ctrl+C" />
             <MenuItem Header="Copy File" Command="{Binding CopyFileCommand}" InputGestureText="Ctrl+Shift+C" />
             <MenuItem Header="Open in File Explorer" Command="{Binding OpenInExplorerCommand}" />
             <Separator />
+            <MenuItem Header="Recursive analisys"
+                      Command="{Binding PlacementTarget.Tag.RecursiveAnalysisCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                      CommandParameter="{Binding PlacementTarget, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
             <MenuItem Header="Expand All"
                       Command="{Binding PlacementTarget.Tag.ExpandAllNodesCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
             <MenuItem Header="Collapse All"
@@ -73,7 +76,8 @@
                   <StackPanel Orientation="Horizontal" Margin="0,0,5,0">
                     <Image Style="{StaticResource RowIcon}" DataContext="{Binding Icon}" />
                     <Image x:Name="StatusIcon" Style="{StaticResource RowIcon}" DataContext="{Binding StatusIcon}" />
-                    <TextBlock Margin="4,0,0,0" Text="{Binding ModuleName}" />
+                    <Image Style="{StaticResource RowIcon}" DataContext="{Binding AdditionalStatusIcon}" />
+                    <TextBlock Margin="4,0,0,0" Text="{Binding ModuleLabel}" />
                   </StackPanel>
                   <DataTemplate.Triggers>
                     <DataTrigger Binding="{Binding HasChildErrors, RelativeSource={RelativeSource AncestorType=local:ModuleTreeViewItem}}" Value="True">
@@ -82,9 +86,6 @@
                     <DataTrigger Binding="{Binding HasErrors}" Value="True">
                       <Setter TargetName="StatusIcon" Property="DataContext" Value="{x:Static local:IconKind.Missing}" />
                     </DataTrigger>
-                    <Trigger SourceName="StatusIcon" Property="Source" Value="{x:Null}">
-                      <Setter TargetName="StatusIcon" Property="Visibility" Value="Collapsed" />
-                    </Trigger>
                   </DataTemplate.Triggers>
                 </DataTemplate>
               </Setter.Value>

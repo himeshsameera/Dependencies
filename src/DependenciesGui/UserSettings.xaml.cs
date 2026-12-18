@@ -1,16 +1,12 @@
-using System;
-using System.Collections.Generic;
-using System.Globalization;
-using System.IO;
-using System.Linq;
-using System.Windows;
-using System.Windows.Input;
-using System.Windows.Markup;
-using System.Windows.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Dependencies.Properties;
-using Microsoft.Win32;
+using System.Globalization;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Markup;
+using System.Windows.Media;
 
 namespace Dependencies;
 
@@ -20,7 +16,7 @@ internal static class NameDictionaryHelper
     {
         // Look up the display name based on the UI culture, which is the same culture
         // used for resource loading.
-        XmlLanguage userLanguage = XmlLanguage.GetLanguage(CultureInfo.CurrentUICulture.IetfLanguageTag);
+        var userLanguage = XmlLanguage.GetLanguage(CultureInfo.CurrentUICulture.IetfLanguageTag);
 
         // Look for an exact match.
         if (nameDictionary.TryGetValue(userLanguage, out var name))
@@ -29,12 +25,12 @@ internal static class NameDictionaryHelper
         }
 
         // No exact match; return the name for the most closely related language.
-        int bestRelatedness = -1;
-        string bestName = string.Empty;
+        var bestRelatedness = -1;
+        var bestName = string.Empty;
 
-        foreach (KeyValuePair<XmlLanguage, string> pair in nameDictionary)
+        foreach (var pair in nameDictionary)
         {
-            int relatedness = GetRelatedness(pair.Key, userLanguage);
+            var relatedness = GetRelatedness(pair.Key, userLanguage);
             if (relatedness > bestRelatedness)
             {
                 bestRelatedness = relatedness;
@@ -50,8 +46,8 @@ internal static class NameDictionaryHelper
         try
         {
             // Get equivalent cultures.
-            CultureInfo keyCulture = CultureInfo.GetCultureInfoByIetfLanguageTag(keyLang.IetfLanguageTag);
-            CultureInfo userCulture = CultureInfo.GetCultureInfoByIetfLanguageTag(userLang.IetfLanguageTag);
+            var keyCulture = CultureInfo.GetCultureInfoByIetfLanguageTag(keyLang.IetfLanguageTag);
+            var userCulture = CultureInfo.GetCultureInfoByIetfLanguageTag(userLang.IetfLanguageTag);
             if (!userCulture.IsNeutralCulture)
             {
                 userCulture = userCulture.Parent;
@@ -80,7 +76,7 @@ internal static class NameDictionaryHelper
 
     private static string TrimSuffix(string tag)
     {
-        int i = tag.LastIndexOf('-');
+        var i = tag.LastIndexOf('-');
         return i > 0 ? tag.Substring(0, i) : tag;
     }
 
@@ -90,13 +86,6 @@ internal static class NameDictionaryHelper
             tag[prefix.Length] == '-' &&
             string.CompareOrdinal(prefix, 0, tag, 0, prefix.Length) == 0;
     }
-}
-
-public enum TreeBuildMode
-{
-    ChildOnly,
-    RecursiveOnlyOnDirectImports,
-    Recursive
 }
 
 public sealed class FontChoice(FontFamily family)
@@ -110,54 +99,40 @@ public sealed class FontChoice(FontFamily family)
 
 public sealed partial class UserSettingsViewModel : ObservableObject
 {
-    public TreeBuildMode[] TreeModes { get; } = (TreeBuildMode[])Enum.GetValues(typeof(TreeBuildMode));
     public List<FontChoice> FontChoices { get; } = Fonts.SystemFontFamilies
         .Select(family => new FontChoice(family)).OrderBy(font => font.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
 
     [ObservableProperty]
-    private string peViewerPath = Settings.Default.PeViewerPath;
+    private bool recursiveAnalysisByDefault = Settings.Default.RecursiveAnalysisByDefault;
 
     [ObservableProperty]
-    private int treeDepth = Settings.Default.TreeDepth;
+    private bool infiniteDepth = Settings.Default.InfiniteDepth;
 
     [ObservableProperty]
-    private TreeBuildMode treeMode;
+    private int treeDepth = Math.Max(1, Settings.Default.TreeDepth);
 
     [ObservableProperty]
     private FontChoice selectedFont;
 
     public UserSettingsViewModel()
     {
-        if (Enum.TryParse<TreeBuildMode>(Settings.Default.TreeBuildBehaviour, out var mode))
-            TreeMode = mode;
-        string name = NameDictionaryHelper.GetDisplayName(new FontFamily(Settings.Default.Font).FamilyNames);
+        var name = NameDictionaryHelper.GetDisplayName(new FontFamily(Settings.Default.Font).FamilyNames);
         SelectedFont = FontChoices.Find(choice => choice.Name == name);
-    }
-
-    [RelayCommand]
-    private void Browse()
-    {
-        var dialog = new OpenFileDialog
-        {
-            Filter = "Executables and DLLs|*.exe;*.dll|All files|*.*",
-            InitialDirectory = Path.GetDirectoryName(PeViewerPath)
-        };
-        if (dialog.ShowDialog() == true)
-            PeViewerPath = dialog.FileName;
     }
 
     public void Save()
     {
         var settings = Settings.Default;
-        settings.PeViewerPath = PeViewerPath;
-        settings.TreeDepth = TreeDepth;
-        settings.TreeBuildBehaviour = TreeMode.ToString();
+        settings.RecursiveAnalysisByDefault = RecursiveAnalysisByDefault;
+        settings.InfiniteDepth = InfiniteDepth;
+        if (TreeDepth > 0)
+            settings.TreeDepth = TreeDepth;
         if (SelectedFont != null)
             settings.Font = SelectedFont.Name;
     }
 }
 
-public partial class UserSettings : Window
+public sealed partial class UserSettings : Window
 {
     public UserSettingsViewModel Preferences { get; } = new();
 
@@ -175,6 +150,13 @@ public partial class UserSettings : Window
     [RelayCommand]
     private void Save()
     {
+        if (!Preferences.InfiniteDepth && (Validation.GetHasError(TreeDepthValue) || Preferences.TreeDepth < 1))
+        {
+            MessageBox.Show(this, "Enter a whole number of at least 1 for the recursive analysis depth.", Title);
+            TreeDepthValue.Focus();
+            return;
+        }
+
         Preferences.Save();
         Close();
     }

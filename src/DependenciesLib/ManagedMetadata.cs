@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.IO;
 using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
@@ -11,10 +8,10 @@ namespace Dependencies;
 
 public sealed record ManagedAssemblyReference(string Name, Version Version, bool IsWindowsRuntime)
 {
-    internal LegacyAssemblyIdentity StrongName { get; init; }
+    internal AssemblyIdentity StrongName { get; init; }
 }
 
-internal sealed record LegacyAssemblyIdentity(string FullName, string Culture, string PublicKeyToken);
+internal sealed record AssemblyIdentity(string FullName, string Culture, string PublicKeyToken);
 public sealed record ManagedAssemblyFile(string Filepath, PeSnapshot Module);
 
 internal sealed class ManagedMetadata
@@ -62,7 +59,7 @@ internal sealed class ManagedMetadata
             if (!file.ContainsMetadata)
                 continue;
 
-            string name = metadata.GetString(file.Name);
+            var name = metadata.GetString(file.Name);
             if (IsFileName(name))
                 AssemblyFiles.Add(Path.Combine(Path.GetDirectoryName(path), name));
         }
@@ -75,12 +72,11 @@ internal sealed class ManagedMetadata
 
     private void ReadReferences(MetadataReader metadata)
     {
-        bool legacy = metadata.MetadataVersion.StartsWith("v2.", StringComparison.Ordinal);
         foreach (var handle in metadata.AssemblyReferences)
         {
             var reference = metadata.GetAssemblyReference(handle);
-            // Validate legacy strong names while still inside the metadata reader's error handling.
-            var identity = legacy && !reference.PublicKeyOrToken.IsNil ? reference.GetAssemblyName() : null;
+            // Validate strong names while still inside the metadata reader's error handling.
+            var identity = reference.PublicKeyOrToken.IsNil ? null : reference.GetAssemblyName();
             AssemblyReferences.Add(new(metadata.GetString(reference.Name), reference.Version,
                 reference.Flags.HasFlag(AssemblyFlags.WindowsRuntime))
             {
@@ -90,11 +86,11 @@ internal sealed class ManagedMetadata
         }
 
         // ModuleRef also includes P/Invoke targets that have no AssemblyRef.
-        int count = metadata.GetTableRowCount(TableIndex.ModuleRef);
-        for (int row = 1; row <= count; row++)
+        var count = metadata.GetTableRowCount(TableIndex.ModuleRef);
+        for (var row = 1; row <= count; row++)
         {
             var reference = metadata.GetModuleReference(MetadataTokens.ModuleReferenceHandle(row));
-            string name = metadata.GetString(reference.Name);
+            var name = metadata.GetString(reference.Name);
             if (name.Length > 0)
                 ModuleReferences.Add(name);
         }

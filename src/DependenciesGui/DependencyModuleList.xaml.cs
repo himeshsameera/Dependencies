@@ -1,6 +1,6 @@
 namespace Dependencies;
 
-public partial class DependencyModuleList : DependencyCustomListView
+public sealed partial class DependencyModuleList : DependencyCustomListView
 {
     public DependencyModuleList() => InitializeComponent();
 }

@@ -51,6 +51,7 @@
 
       <Style TargetType="{x:Type dragablz:TabablzControl}"
              x:Key="DependenciesTabControlStyle">
+        <Setter Property="ClosingItemCallback" Value="{x:Static local:MainWindow.CloseTab}" />
         <Setter Property="ShowDefaultCloseButton"
                 Value="True" />
         <Setter Property="ItemContainerStyle"

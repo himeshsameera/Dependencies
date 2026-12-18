@@ -20,7 +20,7 @@ public sealed class GridViewSort(GridViewColumnHeader header, bool descending) :
     protected override void OnRender(DrawingContext context)
     {
         var size = AdornedElement.RenderSize;
-        double x = size.Width - icon.Width - 3;
+        var x = size.Width - icon.Width - 3;
         if (x >= 0)
             context.DrawImage(icon, new Rect(x, (size.Height - icon.Height) / 2, icon.Width, icon.Height));
     }

@@ -52,7 +52,7 @@ public:
     const bool loaded;
 };
 
-public ref struct PeImport
+public ref struct PeImport sealed
 {
     initonly UInt16 Hint;
     initonly UInt16 Ordinal;
@@ -69,7 +69,7 @@ internal:
     }
 };
 
-public ref struct PeImportDll
+public ref struct PeImportDll sealed
 {
 public:
     initonly Int64 Flags;
@@ -117,7 +117,7 @@ private:
     static initonly IReadOnlyList<PeImport^>^ EmptyImports = Array::AsReadOnly(Array::Empty<PeImport^>());
 };
 
-public ref struct PeExport
+public ref struct PeExport sealed
 {
     initonly UInt16 Ordinal;
     initonly String^ Name;
@@ -145,7 +145,7 @@ private:
     }
 };
 
-public ref struct PeProperties
+public ref struct PeProperties sealed
 {
     initonly Int16 Machine;
     initonly Int64 ImageBase;
@@ -206,6 +206,7 @@ public:
             Properties = gcnew PeProperties(m_Impl->image, verifyChecksum);
     }
 
+    // Dispose releases the mapping immediately. The finalizer also covers undisposed readers.
     ~PeReader()
     {
         this->!PeReader();

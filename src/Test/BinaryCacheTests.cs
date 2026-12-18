@@ -1,16 +1,13 @@
-using System;
+using NUnit.Framework;
 using System.IO;
-using System.Linq;
 using System.Reflection;
 using System.Reflection.PortableExecutable;
-using System.Threading.Tasks;
-using NUnit.Framework;
 
 namespace Dependencies.Test;
 
 [TestFixture]
 [Parallelizable(ParallelScope.All)]
-public class BinaryCacheTests
+public sealed class BinaryCacheTests
 {
     private readonly BinaryCache cache = new();
     private string directory;
@@ -29,7 +26,7 @@ public class BinaryCacheTests
 
     private string CopyFile(string fileName)
     {
-        string path = Path.Combine(directory, fileName);
+        var path = Path.Combine(directory, fileName);
         File.Copy(TestEnvironment.TestDataPath(fileName), path);
         return path;
     }
@@ -42,7 +39,7 @@ public class BinaryCacheTests
     [TestCase("DevicePairingFolder.dll")]
     public void LoadsAndReusesBinaryWithoutLockingOriginal(string fileName)
     {
-        string path = CopyFile(fileName);
+        var path = CopyFile(fileName);
         var binary = cache.GetBinary(path);
         Assert.That(binary.Filepath, Is.EqualTo(path));
         Assert.That(cache.GetBinary(path), Is.SameAs(binary));
@@ -55,7 +52,7 @@ public class BinaryCacheTests
     [Test]
     public void SnapshotSurvivesReplacementAndDeletionUntilRefresh()
     {
-        string path = CopyFile("DevicePairingFolder.dll");
+        var path = CopyFile("DevicePairingFolder.dll");
         var first = cache.GetBinary(path);
 
         File.Copy(TestEnvironment.TestDataPath("changepk.exe"), path, overwrite: true);
@@ -74,7 +71,7 @@ public class BinaryCacheTests
     [Test]
     public void ManagedReferencesSurviveDeletingTheAssembly()
     {
-        string path = Path.Combine(directory, "Plugin.dll");
+        var path = Path.Combine(directory, "Plugin.dll");
         ManagedTestImage.Write(path, references: ["Library"], imports: ["user32.dll"]);
 
         var image = cache.GetBinary(path);
@@ -88,8 +85,8 @@ public class BinaryCacheTests
     [Test]
     public void ManagedResolutionSharesTheCachedImageAndRetriesMissingFiles()
     {
-        string host = Path.Combine(directory, "Host.dll");
-        string tool = Path.Combine(directory, "Tool.exe");
+        var host = Path.Combine(directory, "Host.dll");
+        var tool = Path.Combine(directory, "Tool.exe");
         ManagedTestImage.Write(host, references: ["Tool"]);
         var image = cache.GetBinary(host);
         var resolver = new ManagedAssemblySearch(cache, image);
@@ -109,7 +106,7 @@ public class BinaryCacheTests
     [TestCase(true)]
     public void MissingTargetAssembliesDoNotBindToTheAnalyzer(bool hasConfig)
     {
-        string host = Path.Combine(directory, "Host.dll");
+        var host = Path.Combine(directory, "Host.dll");
         ManagedTestImage.Write(host, references: ["System.Runtime", "System.Private.CoreLib", "DependenciesLib"]);
         if (hasConfig)
             File.WriteAllText(Path.ChangeExtension(host, ".runtimeconfig.json"), """
@@ -124,14 +121,14 @@ public class BinaryCacheTests
     [Test]
     public void ManagedResolutionSkipsInvalidCandidatesAndRejectsPaths()
     {
-        string host = Path.Combine(directory, "Host.dll");
+        var host = Path.Combine(directory, "Host.dll");
         ManagedTestImage.Write(host, references: ["Native", "Part", "Renamed", @"sub\Helper", "Good"]);
         File.Copy(TestEnvironment.TestDataPath("DevicePairingFolder.dll"), Path.Combine(directory, "Native.dll"));
         ManagedTestImage.Write(Path.Combine(directory, "Part.dll"), netmodule: true);
-        string other = Path.Combine(directory, "Other.dll");
+        var other = Path.Combine(directory, "Other.dll");
         ManagedTestImage.Write(other);
         File.Move(other, Path.Combine(directory, "Renamed.dll"));
-        string sub = Directory.CreateDirectory(Path.Combine(directory, "sub")).FullName;
+        var sub = Directory.CreateDirectory(Path.Combine(directory, "sub")).FullName;
         ManagedTestImage.Write(Path.Combine(sub, "Helper.dll"));
         ManagedTestImage.Write(Path.Combine(directory, "Good.dll"));
 
@@ -144,8 +141,8 @@ public class BinaryCacheTests
     [Test]
     public void WindowsRuntimeReferencesPreferWinmdFiles()
     {
-        string host = Path.Combine(directory, "Host.dll");
-        string winmd = Path.Combine(directory, "Component.winmd");
+        var host = Path.Combine(directory, "Host.dll");
+        var winmd = Path.Combine(directory, "Component.winmd");
         ManagedTestImage.Write(host, references: ["Component"], referenceFlags: AssemblyFlags.WindowsRuntime);
         ManagedTestImage.Write(winmd);
         ManagedTestImage.Write(Path.ChangeExtension(winmd, ".dll"));
@@ -158,9 +155,9 @@ public class BinaryCacheTests
     [Test]
     public void ReadsOnlyLocalMetadataFilesAndKeepsReferencesWhenOnePartIsMissing()
     {
-        string host = Path.Combine(directory, "Host.dll");
-        string part = Path.Combine(directory, "Part.netmodule");
-        string resource = Path.Combine(directory, "Data.bin");
+        var host = Path.Combine(directory, "Host.dll");
+        var part = Path.Combine(directory, "Part.netmodule");
+        var resource = Path.Combine(directory, "Data.bin");
         ManagedTestImage.Write(host, references: ["First"], imports: ["user32.dll"], files:
             [("Missing.netmodule", true), ("Data.bin", false), (@"..\Other.netmodule", true), ("Part.netmodule", true)]);
         ManagedTestImage.Write(resource, imports: ["Ignored.dll"], netmodule: true);
@@ -181,8 +178,8 @@ public class BinaryCacheTests
     [Test]
     public void AssemblyFilesCannotRecursivelyIncludeOtherAssemblies()
     {
-        string first = Path.Combine(directory, "First.dll");
-        string second = Path.Combine(directory, "Second.dll");
+        var first = Path.Combine(directory, "First.dll");
+        var second = Path.Combine(directory, "Second.dll");
         ManagedTestImage.Write(first, references: ["A"], files: [("Second.dll", true)]);
         ManagedTestImage.Write(second, references: ["B"], files: [("First.dll", true)]);
 
@@ -195,7 +192,7 @@ public class BinaryCacheTests
     [Test]
     public void InvalidClrMetadataPreservesNativeImports()
     {
-        string host = Path.Combine(directory, "Broken.dll");
+        var host = Path.Combine(directory, "Broken.dll");
         ManagedTestImage.Write(host, references: ["Library"]);
         using (var stream = File.Open(host, FileMode.Open, FileAccess.ReadWrite))
         {
@@ -214,7 +211,7 @@ public class BinaryCacheTests
     [Test]
     public void ConcurrentReadersShareOneSnapshotPerPath()
     {
-        string path = CopyFile("DevicePairingFolder.dll");
+        var path = CopyFile("DevicePairingFolder.dll");
         var snapshots = new PeSnapshot[32];
         Parallel.For(0, snapshots.Length, i => snapshots[i] = cache.GetBinary(path));
         Assert.That(snapshots[0], Is.Not.Null);
@@ -224,8 +221,8 @@ public class BinaryCacheTests
     [Test]
     public void IdenticalFilesKeepIndependentSourcePaths()
     {
-        string original = TestEnvironment.TestDataPath("DevicePairingFolder.dll");
-        string copy = CopyFile("DevicePairingFolder.dll");
+        var original = TestEnvironment.TestDataPath("DevicePairingFolder.dll");
+        var copy = CopyFile("DevicePairingFolder.dll");
         var first = cache.GetBinary(original);
         var second = cache.GetBinary(copy);
 
@@ -238,13 +235,13 @@ public class BinaryCacheTests
     [Test]
     public void MissingLockedAndInvalidBinariesReturnNull()
     {
-        string path = Path.Combine(directory, "missing.dll");
+        var path = Path.Combine(directory, "missing.dll");
         Assert.That(cache.GetBinary(path), Is.Null);
         File.WriteAllText(path, "Invalid PE");
         Assert.That(cache.GetBinary(path), Is.Null);
         File.Delete(path);
 
-        string locked = CopyFile("DevicePairingFolder.dll");
+        var locked = CopyFile("DevicePairingFolder.dll");
         using (File.Open(locked, FileMode.Open, FileAccess.Read, FileShare.None))
             Assert.That(cache.GetBinary(locked), Is.Null);
 
@@ -252,9 +249,25 @@ public class BinaryCacheTests
     }
 
     [Test]
+    public void ModuleKeysCompareNamesAndNormalizedPathsIgnoringCase()
+    {
+        var path = Path.Combine(directory, "Host.dll");
+        var key = new ModuleCacheKey("Contract.dll", path);
+        var equivalent = new ModuleCacheKey("CONTRACT.DLL", Path.Combine(directory, ".", "HOST.DLL"));
+        HashSet<ModuleCacheKey> keys = [key, new("Missing.dll", null)];
+
+        Assert.That(key == equivalent, Is.True);
+        Assert.That(keys.Contains(equivalent), Is.True);
+        Assert.That(keys.Contains(new("MISSING.DLL", null)), Is.True);
+        Assert.That(key != new ModuleCacheKey("Other.dll", path), Is.True);
+        Assert.That(key != new ModuleCacheKey(key.Name, Path.Combine(directory, "Other.dll")), Is.True);
+        Assert.That(key.ToString(), Is.EqualTo($"(Contract.dll, {path})"));
+    }
+
+    [Test]
     public void SharingMetadataPreservesEachResolutionPath()
     {
-        string file = CopyFile("DevicePairingFolder.dll");
+        var file = CopyFile("DevicePairingFolder.dll");
         var root = cache.GetBinary(file);
         var resolver = new ModuleResolver(cache, root);
         var result = resolver.ResolveImport("DEVICEPAIRINGFOLDER.DLL");
@@ -284,9 +297,21 @@ public class BinaryCacheTests
     }
 
     [Test]
+    public void OnlyTheOptionalWindowsBasePinvokeCanOmitPresentationHost()
+    {
+        const string host = "Presentationhost_cor3.dll";
+        var image = cache.GetBinary(typeof(System.Windows.DependencyObject).Assembly.Location);
+        var resolver = new ModuleResolver(cache, image);
+
+        Assert.That(resolver.ResolveImport(host, isManaged: true).IsMissingOptionalImport, Is.True);
+        Assert.That(resolver.ResolveImport(host, isManaged: true, isRequired: true).Strategy, Is.EqualTo(ModuleSearchStrategy.NOT_FOUND));
+        Assert.That(resolver.ResolveImport(host).Strategy, Is.EqualTo(ModuleSearchStrategy.NOT_FOUND));
+    }
+
+    [Test]
     public void ResolvesNativeX86ImportsAfterRootIsUnmapped()
     {
-        string system = Environment.GetFolderPath(Environment.SpecialFolder.SystemX86);
+        var system = Environment.GetFolderPath(Environment.SpecialFolder.SystemX86);
         var root = cache.GetBinary(Path.Combine(system, "cmd.exe"));
         Assert.That(root.Processor, Is.EqualTo("x86"));
         Assert.That(root.Imports, Is.Not.Empty);
@@ -297,19 +322,21 @@ public class BinaryCacheTests
         Assert.That(resolved.Module.Exports, Is.Not.Empty);
     }
 
-    [TestCase("Newtonsoft.Json.dll", "Framework")]
-    [TestCase(@"TestData\DevicePairingFolder.dll", "Framework64")]
-    public void ResolvesMscorlibForTheTargetArchitecture(string rootFile, string framework)
+    [TestCase(Machine.I386, "Framework")]
+    [TestCase(Machine.Amd64, "Framework64")]
+    public void ResolvesMscorlibForTheTargetArchitecture(Machine architecture, string framework)
     {
-        var root = cache.GetBinary(Path.Combine(TestContext.CurrentContext.TestDirectory, rootFile));
-        string runtime = TestEnvironment.FrameworkDirectory(framework);
+        var host = Path.Combine(directory, "Host.dll");
+        ManagedTestImage.Write(host, architecture);
+        var root = cache.GetBinary(host);
+        var runtime = TestEnvironment.FrameworkDirectory(framework);
 
-        string source = Path.Combine(TestEnvironment.FrameworkDirectory("Framework64"), "mscorlib.dll");
-        string mscorlib = FindPe.GetClrAssemblyPath(FindPe.GetTargetProcessor(root), source);
+        var source = Path.Combine(TestEnvironment.FrameworkDirectory("Framework64"), "mscorlib.dll");
+        var mscorlib = FindPe.GetClrAssemblyPath(FindPe.GetTargetProcessor(root), source);
         Assert.That(mscorlib, Is.EqualTo(Path.Combine(runtime, "mscorlib.dll")).IgnoreCase);
-        string local = Path.Combine(directory, "mscorlib.dll");
+        var local = Path.Combine(directory, "mscorlib.dll");
         Assert.That(FindPe.GetClrAssemblyPath(FindPe.GetTargetProcessor(root), local), Is.EqualTo(local));
-        string coreLib = typeof(object).Assembly.Location;
+        var coreLib = typeof(object).Assembly.Location;
         Assert.That(FindPe.GetClrAssemblyPath(FindPe.GetTargetProcessor(root), coreLib), Is.EqualTo(coreLib));
     }
 
@@ -317,30 +344,102 @@ public class BinaryCacheTests
     [TestCase(Machine.Amd64, "Framework64")]
     public void ResolvesFrameworkReferencesWithoutUsingTheAnalyzersRuntime(Machine architecture, string framework)
     {
-        string host = Path.Combine(directory, "Host.dll");
+        var host = Path.Combine(directory, "Host.dll");
         ManagedTestImage.Write(host, architecture, major: 4, references: ["mscorlib", "System"]);
 
         var image = cache.GetBinary(host);
         var resolver = new ManagedAssemblySearch(cache, image);
         foreach (var reference in image.AssemblyReferences)
         {
-            string expected = Path.Combine(TestEnvironment.FrameworkDirectory(framework), reference.Name + ".dll");
+            var expected = Path.Combine(TestEnvironment.FrameworkDirectory(framework), reference.Name + ".dll");
             Assert.That(resolver.Resolve(reference)?.Filepath, Is.EqualTo(expected).IgnoreCase);
         }
+    }
+
+    [TestCase(Machine.I386, "GAC_32")]
+    [TestCase(Machine.Amd64, "GAC_64")]
+    [TestCase(Machine.Arm64, "GAC_ARM64")]
+    public void ResolvesClr4GacReferencesForTheTargetArchitecture(Machine architecture, string store)
+    {
+        // This MSIL assembly in Windows references a processor-specific companion.
+        const string name = "Microsoft.Management.Infrastructure";
+        const string folder = "v4.0_1.0.0.0__31bf3856ad364e35";
+        var gac = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Microsoft.NET", "assembly");
+        var msil = Path.Combine(gac, "GAC_MSIL", name, folder, name + ".dll");
+        if (!File.Exists(msil))
+            Assert.Ignore("Microsoft.Management.Infrastructure is not installed.");
+
+        var host = Path.Combine(directory, "Host.dll");
+        ManagedTestImage.Write(host, architecture, major: 4, references: ["mscorlib"],
+            strongReferences: [AssemblyName.GetAssemblyName(msil)]);
+        var image = cache.GetBinary(host);
+        var resolver = new ManagedAssemblySearch(cache, image);
+
+        var infrastructure = resolver.Resolve(image.AssemblyReferences.Single(r => r.Name == name));
+        Assert.That(infrastructure?.Filepath, Is.EqualTo(msil).IgnoreCase);
+
+        var expected = Path.Combine(gac, store, name + ".Native", folder, name + ".Native.dll");
+        var native = resolver.Resolve(infrastructure.AssemblyReferences.Single(r => r.Name == name + ".Native"));
+        // On machines without that architecture, never substitute a different processor's assembly.
+        Assert.That(native?.Filepath, Is.EqualTo(File.Exists(expected) ? expected : null).IgnoreCase);
+    }
+
+    [Test]
+    public void Clr4GacRequiresAnExactStrongName()
+    {
+        const string name = "Microsoft.Management.Infrastructure";
+        var host = Path.Combine(directory, "Host.dll");
+        ManagedTestImage.Write(host, references: [name], strongReferences:
+        [
+            new("mscorlib, Version=4.0.0.0, PublicKeyToken=b77a5c561934e089"),
+            new($"{name}, Version=1.0.0.0, PublicKeyToken=b77a5c561934e089"),
+            new($"{name}, Version=1.0.0.0, Culture=fr, PublicKeyToken=31bf3856ad364e35"),
+            new($"{name}, Version=999.0.0.0, PublicKeyToken=31bf3856ad364e35")
+        ]);
+        var image = cache.GetBinary(host);
+        var resolver = new ManagedAssemblySearch(cache, image);
+        var references = image.AssemblyReferences.Where(r => r.Name == name);
+        Assert.That(references.Select(resolver.Resolve), Is.EqualTo(new PeSnapshot[4]));
+    }
+
+    [Test]
+    public void Clr4RuntimeResolvesEarlierFrameworkReferencesBeforeProbingTheGac()
+    {
+        var host = Path.Combine(directory, "Host.dll");
+        ManagedTestImage.Write(host, Machine.Amd64, major: 4, references: ["mscorlib"],
+            strongReferences: [new("System, Version=2.0.0.0, PublicKeyToken=b77a5c561934e089")]);
+        var image = cache.GetBinary(host);
+        var resolver = new ManagedAssemblySearch(cache, image);
+        var system = resolver.Resolve(image.AssemblyReferences.Single(r => r.Name == "System"));
+        var expected = Path.Combine(TestEnvironment.FrameworkDirectory("Framework64"), "System.dll");
+        Assert.That(system?.Filepath, Is.EqualTo(expected).IgnoreCase);
+    }
+
+    [Test]
+    public void RuntimeConfigExcludesClr4Gac()
+    {
+        var host = Path.Combine(directory, "Host.dll");
+        ManagedTestImage.Write(host, major: 4, references: ["mscorlib"],
+            strongReferences: [new("System, Version=4.0.0.0, PublicKeyToken=b77a5c561934e089")]);
+        File.WriteAllText(Path.ChangeExtension(host, ".runtimeconfig.json"), "{}");
+
+        var image = cache.GetBinary(host);
+        var resolver = new ManagedAssemblySearch(cache, image);
+        Assert.That(image.AssemblyReferences.Select(resolver.Resolve), Is.All.Null);
     }
 
     [Test]
     public void RefreshRechecksTheHostOfAnAnyCpuAssembly()
     {
-        string path = Path.Combine(directory, "App.dll");
+        var path = Path.Combine(directory, "App.dll");
         ManagedTestImage.Write(path);
         File.WriteAllText(Path.ChangeExtension(path, ".runtimeconfig.json"), "{}");
-        string host = Path.ChangeExtension(path, ".exe");
+        var host = Path.ChangeExtension(path, ".exe");
         File.Copy(TestEnvironment.TestDataPath("changepk.exe"), host);
         var first = new ModuleResolver(cache, cache.GetBinary(path));
         Assert.That(first.Processor, Is.EqualTo("amd64"));
 
-        string x86Host = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.SystemX86), "cmd.exe");
+        var x86Host = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.SystemX86), "cmd.exe");
         File.Copy(x86Host, host, overwrite: true);
         var refreshed = new BinaryCache();
         Assert.That(new ModuleResolver(refreshed, refreshed.GetBinary(path)).Processor, Is.EqualTo("x86"));
@@ -350,21 +449,21 @@ public class BinaryCacheTests
     [Test]
     public void ChangingMscorlibArchitecturePreservesTheLegacyRuntime()
     {
-        string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Microsoft.NET");
-        string source = Path.Combine(root, "Framework64", "v2.0.50727", "mscorlib.dll");
-        string expected = Path.Combine(root, "Framework", "v2.0.50727", "mscorlib.dll");
+        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Microsoft.NET");
+        var source = Path.Combine(root, "Framework64", "v2.0.50727", "mscorlib.dll");
+        var expected = Path.Combine(root, "Framework", "v2.0.50727", "mscorlib.dll");
         Assert.That(FindPe.GetClrAssemblyPath("x86", source), Is.EqualTo(expected).IgnoreCase);
     }
 
     [Test]
     public void SelectsArm64MscorlibEvenWithoutAnInstalledArm64Runtime()
     {
-        string host = Path.Combine(directory, "Host.dll");
+        var host = Path.Combine(directory, "Host.dll");
         ManagedTestImage.Write(host, Machine.Arm64);
 
         var root = cache.GetBinary(host);
-        string expected = Path.Combine(TestEnvironment.FrameworkDirectory("FrameworkArm64"), "mscorlib.dll");
-        string source = Path.Combine(TestEnvironment.FrameworkDirectory("Framework64"), "mscorlib.dll");
+        var expected = Path.Combine(TestEnvironment.FrameworkDirectory("FrameworkArm64"), "mscorlib.dll");
+        var source = Path.Combine(TestEnvironment.FrameworkDirectory("Framework64"), "mscorlib.dll");
         Assert.That(FindPe.GetClrAssemblyPath(FindPe.GetTargetProcessor(root), source), Is.EqualTo(expected).IgnoreCase);
     }
 }

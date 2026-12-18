@@ -1,4 +1,3 @@
-using System;
 using System.IO;
 using System.Reflection;
 using System.Reflection.Metadata;
@@ -11,7 +10,8 @@ internal static class ManagedTestImage
 {
     public static void Write(string path, Machine machine = Machine.I386, CorFlags flags = CorFlags.ILOnly,
         int major = 1, string[] references = null, string[] imports = null, bool netmodule = false,
-        (string Name, bool ContainsMetadata)[] files = null, AssemblyFlags referenceFlags = 0)
+        (string Name, bool ContainsMetadata)[] files = null, AssemblyFlags referenceFlags = 0,
+        AssemblyName[] strongReferences = null)
     {
         var metadata = new MetadataBuilder();
         var version = new Version(major, 0, 0, 0);
@@ -23,9 +23,12 @@ internal static class ManagedTestImage
             metadata.AddAssembly(metadata.GetOrAddString(Path.GetFileNameWithoutExtension(path)),
                 version, default, default, 0, AssemblyHashAlgorithm.None);
 
-        foreach (string reference in references ?? [])
+        foreach (var reference in references ?? [])
             metadata.AddAssemblyReference(metadata.GetOrAddString(reference), version, default, default, referenceFlags, default);
-        foreach (string import in imports ?? [])
+        foreach (var reference in strongReferences ?? [])
+            metadata.AddAssemblyReference(metadata.GetOrAddString(reference.Name), reference.Version,
+                metadata.GetOrAddString(reference.CultureName ?? ""), metadata.GetOrAddBlob(reference.GetPublicKeyToken()), 0, default);
+        foreach (var import in imports ?? [])
             metadata.AddModuleReference(metadata.GetOrAddString(import));
         foreach (var (name, containsMetadata) in files ?? [])
             metadata.AddAssemblyFile(metadata.GetOrAddString(name), default, containsMetadata);
