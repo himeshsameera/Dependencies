@@ -60,6 +60,9 @@
       <Trigger Property="DataContext" Value="{x:Static local:IconKind.Missing}">
         <Setter Property="Source" Value="{svg:SvgImage Source=Icons/StatusError.svg, AppName=DependenciesGui}" />
       </Trigger>
+      <Trigger Property="DataContext" Value="{x:Static local:IconKind.Warning}">
+        <Setter Property="Source" Value="{svg:SvgImage Source=Icons/StatusWarning.svg, AppName=DependenciesGui}" />
+      </Trigger>
     </Style.Triggers>
   </Style>
 

@@ -11,6 +11,7 @@ public sealed class ModuleResolution(PeSnapshot module, ModuleSearchStrategy str
 {
     internal static ModuleResolution Missing { get; } = new(null, ModuleSearchStrategy.NOT_FOUND, null);
     internal static ModuleResolution WithoutHost { get; } = new(null, ModuleSearchStrategy.ApiSetWithoutHost, null);
+    internal static ModuleResolution ArchitectureMismatch { get; } = new(null, ModuleSearchStrategy.ArchitectureMismatch, null);
 
     public PeSnapshot Module { get; } = module;
     public ModuleSearchStrategy Strategy { get; } = strategy;
@@ -88,6 +89,9 @@ public sealed class ModuleResolver
 
     private ModuleResolution FindModule(string name, string declaringAssembly, bool isApiSet)
     {
+        bool IsCompatible(PeSnapshot pe) =>
+            pe.Processor == Processor || (pe.Processor == "arm64" && Processor == "amd64");
+
         ModuleResolution Load(string path, ModuleSearchStrategy strategy) =>
             cache.GetBinary(path) is { } module
                 ? new ModuleResolution(module, isApiSet ? ModuleSearchStrategy.ApiSetSchema : strategy, path)
@@ -102,9 +106,7 @@ public sealed class ModuleResolver
             if (candidate.Module is not { } pe)
                 return null;
 
-            bool compatible = pe.Processor == Processor || (pe.Processor == "arm64" && Processor == "amd64")
-                || (allowNetmodules && pe.IsAnyCpuNetmodule);
-            return compatible ? candidate : null;
+            return IsCompatible(pe) || (allowNetmodules && pe.IsAnyCpuNetmodule) ? candidate : null;
         }
 
         ModuleResolution ProbeFolders(IEnumerable<string> folders, ModuleSearchStrategy strategy)
@@ -124,11 +126,15 @@ public sealed class ModuleResolver
 
         var known = Phlib.GetKnownDlls(Processor == "x86").Find(dll => string.Equals(dll, name, StringComparison.OrdinalIgnoreCase));
         if (known != null)
-            return Load(Path.Combine(SystemDirectory, known), ModuleSearchStrategy.WellKnownDlls);
+        {
+            // KnownDLLs describe the running system, which may have a different architecture than the target.
+            var candidate = Load(Path.Combine(SystemDirectory, known), ModuleSearchStrategy.WellKnownDlls);
+            return candidate.Module is { } pe && !IsCompatible(pe) ? ModuleResolution.ArchitectureMismatch : candidate;
+        }
 
         if (declaringAssembly != null)
         {
-            string runtime = FindPe.GetFrameworkProbeDirectory(declaringAssembly, name, Processor);
+            string runtime = FindPe.GetFrameworkProbeDirectory(cache.GetBinary(declaringAssembly), name, Processor);
             if (Probe(runtime, ModuleSearchStrategy.ClrRuntime) is { } framework)
                 return framework;
 

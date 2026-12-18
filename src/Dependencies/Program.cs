@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -311,6 +312,29 @@ class PeDependencies : IPrettyPrintable
 
 static class Program
 {
+    private static bool IsNewExecutable(string path)
+    {
+        try
+        {
+            using var file = File.OpenRead(path);
+            Span<byte> dosHeader = stackalloc byte[64];
+            file.ReadExactly(dosHeader);
+            if (!dosHeader.StartsWith("MZ"u8))
+                return false;
+
+            int offset = BinaryPrimitives.ReadInt32LittleEndian(dosHeader[0x3c..]);
+            if (offset < dosHeader.Length || offset > file.Length - 2)
+                return false;
+
+            file.Position = offset;
+            return file.ReadByte() == 'N' && file.ReadByte() == 'E';
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     private static void DumpUsage()
     {
         var Usage = @"Command line tool for dumping dependencies and various utilities.
@@ -405,7 +429,13 @@ Options :
         });
         if (cache.GetBinary(path) is not { } pe)
         {
-            Console.Error.WriteLine($"[x] Could not load file {path} as a PE");
+            if (IsNewExecutable(path))
+            {
+                Console.Error.WriteLine($"[x] Unsupported 16-bit NE (New Executable) file: {path}");
+                Environment.ExitCode = 1;
+            }
+            else
+                Console.Error.WriteLine($"[x] Could not load file {path} as a PE");
             return;
         }
 

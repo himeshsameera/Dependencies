@@ -21,6 +21,7 @@ public enum ModuleSearchStrategy
     ClrAssembly = 10,
     ApiSetWithoutHost = 11,
     ClrRuntime = 12,
+    ArchitectureMismatch = 13,
 
     UserDefined = 0xfe,
     NOT_FOUND = 0xff
@@ -31,6 +32,7 @@ public enum ModuleSearchStrategy
 /// </summary>
 public static class FindPe
 {
+    private const string Clr2Directory = "v2.0.50727";
     private static readonly string FrameworkRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Microsoft.NET");
     private static readonly Dictionary<string, string> FrameworkDirectories = new()
     {
@@ -73,12 +75,12 @@ public static class FindPe
         _ => Environment.SystemDirectory
     };
 
-    internal static string GetFrameworkDirectory(string processorArch)
+    internal static string GetFrameworkDirectory(string processorArch, bool useClr2)
     {
         if (!FrameworkDirectories.TryGetValue(processorArch, out string framework))
             framework = FrameworkDirectories["x86"];
-        // All .NET Framework 4.x releases use this CLR directory, independent of the analyzer's runtime.
-        return Path.Combine(framework, "v4.0.30319");
+        // Framework 2.0, 3.0 and 3.5 share CLR 2. Do not silently substitute CLR 4 if it is absent.
+        return Path.Combine(framework, useClr2 ? Clr2Directory : "v4.0.30319");
     }
 
     public static string GetClrAssemblyPath(string processor, string assemblyPath)
@@ -86,7 +88,11 @@ public static class FindPe
         // A Framework mscorlib can come from the GAC or a different architecture's CLR.
         if (assemblyPath.StartsWith(FrameworkRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
             Path.GetFileName(assemblyPath).Equals("mscorlib.dll", StringComparison.OrdinalIgnoreCase))
-            return Path.Combine(GetFrameworkDirectory(processor), "mscorlib.dll");
+        {
+            string runtime = Path.GetFileName(Path.GetDirectoryName(assemblyPath));
+            bool useClr2 = runtime.Equals(Clr2Directory, StringComparison.OrdinalIgnoreCase);
+            return Path.Combine(GetFrameworkDirectory(processor, useClr2), "mscorlib.dll");
+        }
 
         return assemblyPath;
     }
@@ -103,15 +109,24 @@ public static class FindPe
         };
     }
 
-    internal static string GetFrameworkProbeDirectory(string declaringAssemblyPath, string moduleName, string processorArch)
+    internal static string GetFrameworkProbeDirectory(PeSnapshot declaringAssembly, string moduleName, string processorArch)
     {
-        if (!declaringAssemblyPath.StartsWith(FrameworkGac, StringComparison.OrdinalIgnoreCase) ||
-            Path.GetFileName(moduleName) != moduleName)
+        if (declaringAssembly == null || Path.GetFileName(moduleName) != moduleName)
+            return null;
+
+        // Framework 3.5 assemblies can import these CLR 2 helpers from outside the runtime directory.
+        if ((moduleName.Equals("mscorwks.dll", StringComparison.OrdinalIgnoreCase) ||
+             moduleName.Equals("fusion.dll", StringComparison.OrdinalIgnoreCase)) &&
+            declaringAssembly.MscorlibVersion?.Major == 2 &&
+            ManagedAssemblySearch.FindRuntimeConfig(new FileInfo(declaringAssembly.Filepath), out _) == null)
+            return GetFrameworkDirectory(processorArch, useClr2: true);
+
+        if (!declaringAssembly.Filepath.StartsWith(FrameworkGac, StringComparison.OrdinalIgnoreCase))
             return null;
 
         // Only probe the runtime directory containing the corresponding framework assembly.
-        string runtime = GetFrameworkDirectory(processorArch);
-        string assembly = Path.GetFileName(declaringAssemblyPath);
+        string runtime = GetFrameworkDirectory(processorArch, useClr2: declaringAssembly.MscorlibVersion?.Major == 2);
+        string assembly = Path.GetFileName(declaringAssembly.Filepath);
         if (!File.Exists(Path.Combine(runtime, assembly)))
         {
             runtime = Path.Combine(runtime, "WPF");

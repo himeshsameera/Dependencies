@@ -29,7 +29,6 @@ public abstract partial class DisplaySymbol : ObservableObject, IFilterable
     public IconKind Icon { get; }
     public IconKind StatusIcon { get; protected init; }
     public string Name => Settings.Default.Undecorate ? undecorated : decorated;
-    public string Demangler => undecorated == decorated ? "None" : "LLVM";
     public virtual string FilterName => Name;
 
     [RelayCommand]

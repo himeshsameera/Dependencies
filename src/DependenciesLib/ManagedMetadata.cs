@@ -9,7 +9,12 @@ using System.Security;
 
 namespace Dependencies;
 
-public sealed record ManagedAssemblyReference(string Name, Version Version, bool IsWindowsRuntime);
+public sealed record ManagedAssemblyReference(string Name, Version Version, bool IsWindowsRuntime)
+{
+    internal LegacyAssemblyIdentity StrongName { get; init; }
+}
+
+internal sealed record LegacyAssemblyIdentity(string FullName, string Culture, string PublicKeyToken);
 public sealed record ManagedAssemblyFile(string Filepath, PeSnapshot Module);
 
 internal sealed class ManagedMetadata
@@ -70,11 +75,18 @@ internal sealed class ManagedMetadata
 
     private void ReadReferences(MetadataReader metadata)
     {
+        bool legacy = metadata.MetadataVersion.StartsWith("v2.", StringComparison.Ordinal);
         foreach (var handle in metadata.AssemblyReferences)
         {
             var reference = metadata.GetAssemblyReference(handle);
+            // Validate legacy strong names while still inside the metadata reader's error handling.
+            var identity = legacy && !reference.PublicKeyOrToken.IsNil ? reference.GetAssemblyName() : null;
             AssemblyReferences.Add(new(metadata.GetString(reference.Name), reference.Version,
-                reference.Flags.HasFlag(AssemblyFlags.WindowsRuntime)));
+                reference.Flags.HasFlag(AssemblyFlags.WindowsRuntime))
+            {
+                StrongName = identity?.GetPublicKeyToken() is { Length: 8 } token
+                    ? new(identity.FullName, identity.CultureName, Convert.ToHexStringLower(token)) : null
+            });
         }
 
         // ModuleRef also includes P/Invoke targets that have no AssemblyRef.

@@ -247,7 +247,7 @@
                Margin="0"
                VerticalAlignment="Bottom"
                Visibility="{Binding Source={x:Static properties:Settings.Default}, Path=ShowStatusBar, Mode=OneWay, Converter={StaticResource BooleanToVisibility}}">
-      <StatusBarItem Content="{Binding SelectedTab.StatusBarMessage, FallbackValue='Welcome to Dependencies!'}" />
+      <StatusBarItem Content="{Binding SelectedTab.StatusBarMessage}" />
 
       <StatusBarItem HorizontalAlignment="Right">
         <StackPanel Orientation="Horizontal">

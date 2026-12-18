@@ -70,18 +70,22 @@
             <Setter Property="HeaderTemplate">
               <Setter.Value>
                 <DataTemplate>
-                  <Grid Margin="0,0,5,0">
-                    <Grid.ColumnDefinitions>
-                      <ColumnDefinition Width="36" />
-                      <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <Rectangle Width="16" Height="16" HorizontalAlignment="Left" Fill="#33FF0000"
-                               Visibility="{Binding HasErrors, Converter={StaticResource BooleanToVisibility}}" />
-                    <Rectangle Width="16" Height="16" HorizontalAlignment="Left" Fill="#88FF8C00"
-                               Visibility="{Binding HasChildErrors, RelativeSource={RelativeSource AncestorType=local:ModuleTreeViewItem}, Converter={StaticResource BooleanToVisibility}}" />
-                    <ContentPresenter HorizontalAlignment="Left" Content="{Binding}" ContentTemplate="{StaticResource IconWithStatus}" />
-                    <TextBlock Grid.Column="1" Text="{Binding ModuleName}" />
-                  </Grid>
+                  <StackPanel Orientation="Horizontal" Margin="0,0,5,0">
+                    <Image Style="{StaticResource RowIcon}" DataContext="{Binding Icon}" />
+                    <Image x:Name="StatusIcon" Style="{StaticResource RowIcon}" DataContext="{Binding StatusIcon}" />
+                    <TextBlock Margin="4,0,0,0" Text="{Binding ModuleName}" />
+                  </StackPanel>
+                  <DataTemplate.Triggers>
+                    <DataTrigger Binding="{Binding HasChildErrors, RelativeSource={RelativeSource AncestorType=local:ModuleTreeViewItem}}" Value="True">
+                      <Setter TargetName="StatusIcon" Property="DataContext" Value="{x:Static local:IconKind.Warning}" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding HasErrors}" Value="True">
+                      <Setter TargetName="StatusIcon" Property="DataContext" Value="{x:Static local:IconKind.Missing}" />
+                    </DataTrigger>
+                    <Trigger SourceName="StatusIcon" Property="Source" Value="{x:Null}">
+                      <Setter TargetName="StatusIcon" Property="Visibility" Value="Collapsed" />
+                    </Trigger>
+                  </DataTemplate.Triggers>
                 </DataTemplate>
               </Setter.Value>
             </Setter>

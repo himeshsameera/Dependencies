@@ -62,19 +62,20 @@ public class GuiTests
     }
 
     [Test]
-    public void DisplaysTheDemanglerWithoutChangingTheImportName()
+    public void CopiedSymbolRowsEndWithDelayStatusOrVirtualAddress()
     {
         var image = PeSnapshot.Read(TestEnvironment.TestDataPath("DevicePairingFolder.dll"));
         var imports = image.Imports.SelectMany(dll => dll.ImportList);
         const string decorated = "??1type_info@@UEAA@XZ";
         var symbol = imports.First(import => import.Name == decorated);
         var row = new DisplayPeImport(symbol, symbol.ModuleName, true);
-        Assert.That(row.Demangler, Is.EqualTo("LLVM"));
+        Assert.That(row.Name, Does.Contain("type_info::~type_info"));
+        Assert.That(row.ToString(), Does.EndWith($", {row.Name}, {symbol.ModuleName}, {symbol.DelayImport}"));
         Assert.That(symbol.Name, Is.EqualTo(decorated));
 
         var plain = new DisplayPeExport(image.Exports.First(export => export.Name == "DllCanUnloadNow"));
-        Assert.That(plain.Demangler, Is.EqualTo("None"));
         Assert.That(plain.Name, Is.EqualTo("DllCanUnloadNow"));
+        Assert.That(plain.ToString(), Does.EndWith($", {plain.Name}, {plain.VirtualAddress}"));
     }
 
     [Test]

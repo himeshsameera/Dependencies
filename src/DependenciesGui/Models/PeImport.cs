@@ -29,7 +29,7 @@ public sealed class DisplayPeImport : DisplaySymbol
     public bool DelayImport => import.DelayImport;
 
     public override string ToString() =>
-        $"{Format(Ordinal)}, {Format(Hint)}, {Name}, {ModuleName}, {DelayImport}, {Demangler}";
+        $"{Format(Ordinal)}, {Format(Hint)}, {Name}, {ModuleName}, {DelayImport}";
 
     private static string Format(ushort? value) => value.HasValue ? $"{value} (0x{value:x08})" : "N/A";
 }

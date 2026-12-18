@@ -348,6 +348,15 @@ public class BinaryCacheTests
     }
 
     [Test]
+    public void ChangingMscorlibArchitecturePreservesTheLegacyRuntime()
+    {
+        string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Microsoft.NET");
+        string source = Path.Combine(root, "Framework64", "v2.0.50727", "mscorlib.dll");
+        string expected = Path.Combine(root, "Framework", "v2.0.50727", "mscorlib.dll");
+        Assert.That(FindPe.GetClrAssemblyPath("x86", source), Is.EqualTo(expected).IgnoreCase);
+    }
+
+    [Test]
     public void SelectsArm64MscorlibEvenWithoutAnInstalledArm64Runtime()
     {
         string host = Path.Combine(directory, "Host.dll");

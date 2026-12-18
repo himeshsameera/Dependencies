@@ -17,5 +17,5 @@ public sealed class DisplayPeExport : DisplaySymbol
     public ushort Ordinal { get; }
     public string VirtualAddress { get; }
 
-    public override string ToString() => $"{Ordinal} (0x{Ordinal:x04}), N/A, {Name}, {VirtualAddress}, {Demangler}";
+    public override string ToString() => $"{Ordinal} (0x{Ordinal:x04}), N/A, {Name}, {VirtualAddress}";
 }

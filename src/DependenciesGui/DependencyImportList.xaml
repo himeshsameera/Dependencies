@@ -32,8 +32,8 @@
 
   <local:DependencyCustomListView.View>
     <GridView AllowsColumnReorder="true">
-      <GridViewColumn Width="46"
-                      Header="PI"
+      <GridViewColumn Width="65"
+                      Header="Imports"
                       CellTemplate="{StaticResource IconWithStatus}"
                       util:GridViewSort.PropertyName="Type">
         <GridViewColumn.HeaderContainerStyle>
@@ -78,11 +78,6 @@
                       Width="100"
                       DisplayMemberBinding="{Binding DelayImport}"
                       util:GridViewSort.PropertyName="DelayImport"
-                      HeaderContainerStyle="{StaticResource LeftAlignHeader}" />
-      <GridViewColumn Header="Demangler"
-                      Width="250"
-                      DisplayMemberBinding="{Binding Demangler}"
-                      util:GridViewSort.PropertyName="Demangler"
                       HeaderContainerStyle="{StaticResource LeftAlignHeader}" />
     </GridView>
   </local:DependencyCustomListView.View>

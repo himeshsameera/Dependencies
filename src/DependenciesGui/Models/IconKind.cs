@@ -17,5 +17,6 @@ public enum IconKind
     Export,
     Forwarded,
     Found,
-    Missing
+    Missing,
+    Warning
 }

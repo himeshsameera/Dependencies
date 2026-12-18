@@ -12,14 +12,18 @@ namespace Dependencies;
 public sealed class ManagedAssemblySearch
 {
     private readonly BinaryCache cache;
-    private readonly Lazy<string[]> searchDirectories;
+    private readonly Lazy<(string[] Directories, string LegacyProcessor)> search;
 
     public ManagedAssemblySearch(BinaryCache cache, PeSnapshot image)
     {
         this.cache = cache;
         var root = new FileInfo(image.Filepath);
         // Defer configuration reads to the first worker that needs CLR imports.
-        searchDirectories = new(() => [root.DirectoryName, .. GetRuntimeDirectories(root, image)]);
+        search = new(() =>
+        {
+            string[] runtime = GetRuntimeDirectories(root, image, out string legacyProcessor);
+            return ([root.DirectoryName, .. runtime], legacyProcessor);
+        });
     }
 
     // Probe only the target's files. The analyzer's working directory and runtime
@@ -32,12 +36,29 @@ public sealed class ManagedAssemblySearch
 
         string[] filenames = reference.IsWindowsRuntime
             ? [name + ".winmd", name + ".dll"] : [name + ".dll", name + ".exe"];
-        foreach (string directory in searchDirectories.Value)
+        var (directories, legacyProcessor) = search.Value;
+        var identity = legacyProcessor == null ? null : reference.StrongName;
+        foreach (string directory in directories)
         {
             foreach (string filename in filenames)
             {
                 var candidate = cache.GetBinary(Path.Combine(directory, filename));
-                if (string.Equals(candidate?.AssemblyName, name, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(candidate?.AssemblyName, name, StringComparison.OrdinalIgnoreCase) &&
+                    (identity == null || string.Equals(candidate.AssemblyFullName, identity.FullName, StringComparison.OrdinalIgnoreCase)))
+                    return candidate;
+            }
+        }
+
+        // Framework 3.5 can reference both 2.0 and 3.5 of the same assembly. The latter
+        // may only be installed in the pre-CLR 4 global assembly cache.
+        if (identity != null && legacyProcessor is "x86" or "amd64")
+        {
+            string gac = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "assembly");
+            string folder = $"{reference.Version}_{identity.Culture}_{identity.PublicKeyToken}";
+            foreach (string store in new[] { legacyProcessor == "x86" ? "GAC_32" : "GAC_64", "GAC_MSIL" })
+            {
+                var candidate = cache.GetBinary(Path.Combine(gac, store, name, folder, name + ".dll"));
+                if (string.Equals(candidate?.AssemblyFullName, identity.FullName, StringComparison.OrdinalIgnoreCase))
                     return candidate;
             }
         }
@@ -125,16 +146,20 @@ public sealed class ManagedAssemblySearch
         }
     }
 
-    private static string[] GetRuntimeDirectories(FileInfo root, PeSnapshot image)
+    private static string[] GetRuntimeDirectories(FileInfo root, PeSnapshot image, out string legacyProcessor)
     {
+        legacyProcessor = null;
         string rootConfig = FindRuntimeConfig(root, out string install);
         if (rootConfig == null)
         {
             // Only .NET Framework assemblies should probe the Framework runtime.
-            if (!image.AssemblyReferences.Any(reference => reference.Name == "mscorlib"))
+            if (image.MscorlibVersion is not { } version)
                 return [];
 
-            string runtime = FindPe.GetFrameworkDirectory(FindPe.GetTargetProcessor(image));
+            string processor = FindPe.GetTargetProcessor(image);
+            if (version.Major == 2)
+                legacyProcessor = processor;
+            string runtime = FindPe.GetFrameworkDirectory(processor, useClr2: version.Major == 2);
             return [runtime, Path.Combine(runtime, "WPF"), Path.Combine(runtime, "Facades")];
         }
 

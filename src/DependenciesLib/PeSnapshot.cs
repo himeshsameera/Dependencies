@@ -41,6 +41,8 @@ public sealed class PeSnapshot
 
     internal bool IsAnyCpu { get; }
     internal bool IsAnyCpuNetmodule => IsAnyCpu && IsNetmodule;
+    internal Version MscorlibVersion => AssemblyReferences.FirstOrDefault(
+        reference => reference.Name.Equals("mscorlib", StringComparison.OrdinalIgnoreCase))?.Version;
     private bool IsNetmodule { get; }
     private readonly Lazy<IReadOnlyList<ManagedAssemblyFile>> assemblyFiles;
 

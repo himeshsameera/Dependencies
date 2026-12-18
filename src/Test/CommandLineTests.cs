@@ -79,6 +79,38 @@ public class CommandLineTests
         Assert.That(output, Does.Contain(expectedOutput));
     }
 
+    [TestCase(192, 128, true)]
+    [TestCase(192, 16, false)]  // Inside the DOS header
+    [TestCase(129, 128, false)] // Truncated signature
+    [TestCase(32, 128, false)]  // Truncated DOS header
+    public void IdentifiesUnsupportedNeFilesOnlyWithACompleteSignature(int length, int offset, bool isNe)
+    {
+        string path = Path.GetTempFileName();
+        try
+        {
+            byte[] bytes = new byte[192];
+            "MZ"u8.CopyTo(bytes);
+            bytes[0x3c] = (byte)offset; // e_lfanew
+            "NE"u8.CopyTo(bytes.AsSpan(offset));
+            File.WriteAllBytes(path, bytes.AsSpan(0, length));
+
+            var (exitCode, output, error) = TestEnvironment.RunCli("-json", "-imports", path);
+            Assert.That(output, Is.Empty);
+            Assert.That(error, Does.Contain(path));
+            if (isNe)
+            {
+                Assert.That(exitCode, Is.Not.Zero);
+                Assert.That(error, Does.Contain("Unsupported 16-bit NE"));
+            }
+            else
+                Assert.That(error, Does.Contain("Could not load file"));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [TestCase("schedsvc.dll.manifest.dcm", "schedsvc.dll.manifest")]
     [TestCase("schedsvc.dll.manifest", "schedsvc.dll.manifest")]
     [TestCase("with-declaration.manifest", "with-declaration.manifest")]
@@ -477,6 +509,73 @@ public class CommandLineTests
         return runtime;
     }
 
+    [TestCase(Machine.I386, "Framework")]
+    [TestCase(Machine.Amd64, "Framework64")]
+    public void UsesClr2ForLegacyFrameworkAssembliesAndNativeHelpers(Machine machine, string framework)
+    {
+        string directory = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            string path = Path.Combine(directory, "Legacy.dll");
+            ManagedTestImage.Write(path, machine, major: 2, references: ["mscorlib", "System"],
+                imports: ["mscorwks.dll", "fusion.dll"]);
+            string runtime = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+                "Microsoft.NET", framework, "v2.0.50727");
+            string references = RunSuccessfully("-assemblyrefs", path);
+            foreach (var name in new[] { "mscorlib", "System" })
+            {
+                if (File.Exists(Path.Combine(runtime, name + ".dll")))
+                    Assert.That(references, Does.Contain($"-{name} : {name}, Version=2.0.0.0"));
+                else
+                    Assert.That(references, Does.Contain($"-{name}{Environment.NewLine}"));
+            }
+
+            string modules = RunSuccessfully("-modules", "-depth", "1", path);
+            foreach (var name in new[] { "mscorwks.dll", "fusion.dll" })
+            {
+                if (File.Exists(Path.Combine(runtime, name)))
+                    Assert.That(modules, Does.Contain($@"[ClrRuntime] {name} : {runtime}\{name}").IgnoreCase);
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public void ResolvesBothVersionsOfTheSameStrongNamedFrameworkAssembly()
+    {
+        string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        string path = Path.Combine(windows, "Microsoft.NET", "Framework", "v3.5", "Microsoft.Data.Entity.Build.Tasks.dll");
+        if (!File.Exists(path))
+            Assert.Ignore(".NET Framework 3.5 is not installed.");
+
+        string output = RunSuccessfully("-assemblyrefs", path);
+        foreach (string version in new[] { "2.0.0.0", "3.5.0.0" })
+            Assert.That(output, Does.Contain($"-Microsoft.Build.Framework : Microsoft.Build.Framework, Version={version},"));
+    }
+
+    [Test]
+    public void RuntimeConfigTakesPrecedenceOverClr2References()
+    {
+        string directory = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            string path = Path.Combine(directory, "Configured.dll");
+            ManagedTestImage.Write(path, Machine.Amd64, major: 2, references: ["mscorlib"], imports: ["mscorwks.dll"]);
+            File.WriteAllText(Path.ChangeExtension(path, ".runtimeconfig.json"), """
+                { "runtimeOptions": { "framework": { "name": "Microsoft.NETCore.App", "version": "999.0.0" } } }
+                """);
+            Assert.That(RunSuccessfully("-assemblyrefs", path), Does.Not.Contain("-mscorlib :"));
+            Assert.That(RunSuccessfully("-modules", "-depth", "1", path), Does.Not.Contain("[ClrRuntime] mscorwks.dll"));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [TestCase(Machine.Arm64, "FrameworkArm64")]
     [TestCase(Machine.Amd64, "Framework64")]
     [TestCase(Machine.I386, "Framework")]
@@ -696,6 +795,40 @@ public class CommandLineTests
             Assert.That(output, Does.Contain("[NOT_FOUND] user32.dll").IgnoreCase);
             Assert.That(output, Does.Contain($@"[SxS] Other.dll : {folder}\kernel32.dll").IgnoreCase);
             Assert.That(output, Does.Contain($@"[SxS] Alias.dll : {directory}\Actual.dll").IgnoreCase);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public void Arm64RejectsX64KnownDllsIncludingApiSetHosts()
+    {
+        if (RuntimeInformation.OSArchitecture != Architecture.X64)
+            Assert.Ignore("This test needs x64 system DLLs.");
+
+        string directory = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            const string contract = "api-ms-win-core-rtlsupport-l1-1-0.dll";
+            string path = Path.Combine(directory, "Arm64.dll");
+            WriteModule(path, Machine.Arm64, "kernel32.dll", contract, "Helper.dll");
+            WriteModule(Path.Combine(directory, "Helper.dll"), Machine.Arm64);
+            // A mismatched KnownDLL still takes precedence over an application-local file.
+            WriteModule(Path.Combine(directory, "kernel32.dll"), Machine.Arm64);
+
+            string modules = RunSuccessfully("-modules", "-depth", "1", path);
+            Assert.That(modules, Does.Contain("[ArchitectureMismatch] kernel32.dll"));
+            Assert.That(modules, Does.Contain($"[ArchitectureMismatch] {contract}"));
+            Assert.That(modules, Does.Contain($@"[ApplicationDirectory] Helper.dll : {directory}\Helper.dll"));
+            var chain = JObject.Parse(RunSuccessfully("-json", "-chain", path));
+            foreach (var name in new[] { "kernel32.dll", contract })
+            {
+                var import = chain["Root"]["Dependencies"].Single(d => d.Value<string>("ModuleName") == name);
+                Assert.That(import.Value<string>("Filepath"), Is.Null);
+                Assert.That(import["Dependencies"], Is.Empty);
+            }
         }
         finally
         {
