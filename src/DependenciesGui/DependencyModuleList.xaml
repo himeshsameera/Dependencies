@@ -10,102 +10,60 @@
                                 d:DesignHeight="300"
                                 d:DesignWidth="300"
                                 Style="{StaticResource DependencyCustomListViewStyle}"
-                                SearchListFilter="ModuleName"
-                                CopyHandler="ModuleCopyHandler"
-                                PreviewMouseLeftButtonUp="OnSelectedModuleChanged">
-
+                                x:Name="ModuleList">
+  <local:DependencyCustomListView.InputBindings>
+    <KeyBinding Gesture="Ctrl+M" Command="{Binding FindModuleInTreeCommand}" CommandParameter="{Binding SelectedItem, ElementName=ModuleList}" />
+    <KeyBinding Gesture="Ctrl+Shift+M" Command="{Binding ConfigureSearchOrderCommand}" />
+    <KeyBinding Gesture="Alt+Enter" Command="{Binding SelectedItem.OpenPeviewerCommand, ElementName=ModuleList}" />
+    <KeyBinding Gesture="Shift+Enter" Command="{Binding SelectedItem.OpenNewAppCommand, ElementName=ModuleList}" />
+  </local:DependencyCustomListView.InputBindings>
   <local:DependencyCustomListView.Resources>
-    <local:ImageToHeaderConverter x:Key="img" />
-    <local:OverlayImageToHeaderConverter x:Key="img_overlay" />
-
-    <ContextMenu x:Key="ItemContextMenu">
-
+    <ContextMenu x:Key="ItemContextMenu" DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
       <MenuItem Header="Highlight Matching Module In Tree"
-                Command="{Binding DataContext.DoFindModuleInTreeCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
-                CommandParameter="{Binding Path=PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu} }"
-                InputGestureText="Ctrl+M"
-                IsEnabled="True" />
-      <Separator Height="3"
-                 Margin="-1,0,0,0" />
-      <MenuItem HeaderStringFormat="Copy {0:s}"
-                Header="{Binding DataContext.ModuleName, RelativeSource={RelativeSource Mode=FindAncestor, AncestorType=Grid}}"
-                Command="{Binding Path=DataContext.CopyValue, RelativeSource={RelativeSource Mode=FindAncestor, AncestorType={x:Type Grid},AncestorLevel=1 }}"
-                CommandParameter="{Binding DataContext.ModuleName, RelativeSource={RelativeSource Mode=FindAncestor, AncestorType=Grid }}"
-                InputGestureText="Ctrl+C"
-                IsEnabled="True" />
-      <MenuItem Header="Select All"
-                Command="ApplicationCommands.SelectAll"
-                IsEnabled="True" />
-      <Separator Height="3"
-                 Margin="-1,0,0,0" />
-      <MenuItem x:Name="FullPathItemModules"
-                Header="Full Paths"
-                Height="25"
-                InputGestureText="F9"
-                IsCheckable="True"
-                IsChecked="{Binding Source={x:Static properties:Settings.Default}, Path=FullPath, Mode=TwoWay}"
-                Margin="0,0,0.2,0" />
-      <Separator Height="3"
-                 Margin="-1,0,0,0" />
-      <MenuItem Header="View Module in separate application"
-                Command="{Binding Path=PlacementTarget.DataContext.OpenNewAppCommand, RelativeSource={RelativeSource AncestorType=ContextMenu} }"
-                CommandParameter="{Binding Path=PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu} }"
-                InputGestureText="Maj+Enter"
-                IsEnabled="True" />
-      <MenuItem Header="View Module in Peviewer"
-                Command="{Binding Path=PlacementTarget.DataContext.OpenPeviewerCommand, RelativeSource={RelativeSource AncestorType=ContextMenu} }"
-                CommandParameter="{Binding Path=PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu} }"
-                InputGestureText="Alt+Enter"
-                IsEnabled="True" />
-      <Separator Height="3"
-                 Margin="-1,0,0,0" />
-      <MenuItem x:Name="ModuleSearchOrderItem"
-                Header="View _Module search order"
-                Command="{Binding DataContext.ConfigureSearchOrderCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
-                CommandParameter="{Binding Path=PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu} }"
-                InputGestureText="Maj+M"
-                IsEnabled="True" />
-
+                Command="{Binding PlacementTarget.Tag.DataContext.FindModuleInTreeCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                CommandParameter="{Binding}" InputGestureText="Ctrl+M">
+        <MenuItem.Icon>
+          <Image Source="{StaticResource TreeViewIcon}" />
+        </MenuItem.Icon>
+      </MenuItem>
+      <Separator />
+      <MenuItem HeaderStringFormat="Copy {0}" Header="{Binding ModuleName}"
+                Command="{Binding PlacementTarget.Tag.CopySelectedCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                InputGestureText="Ctrl+C" />
+      <MenuItem Header="Select All" Command="ApplicationCommands.SelectAll" />
+      <Separator />
+      <MenuItem Header="Full Paths" InputGestureText="F9" IsCheckable="True"
+                IsChecked="{Binding Source={x:Static properties:Settings.Default}, Path=FullPath, Mode=TwoWay}" />
+      <Separator />
+      <MenuItem Header="View Module in separate application" Command="{Binding OpenNewAppCommand}" InputGestureText="Shift+Enter" />
+      <MenuItem Header="View Module in Peviewer" Command="{Binding OpenPeviewerCommand}" InputGestureText="Alt+Enter" />
+      <Separator />
+      <MenuItem Header="View _Module search order"
+                Command="{Binding PlacementTarget.Tag.DataContext.ConfigureSearchOrderCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                InputGestureText="Ctrl+Shift+M" />
     </ContextMenu>
-
-
   </local:DependencyCustomListView.Resources>
+
+  <local:DependencyCustomListView.ItemContainerStyle>
+    <Style TargetType="ListViewItem" BasedOn="{StaticResource DependencyCustomListViewItem}">
+      <Setter Property="ToolTip" Value="{Binding Status}" />
+    </Style>
+  </local:DependencyCustomListView.ItemContainerStyle>
 
   <local:DependencyCustomListView.View>
 
     <GridView AllowsColumnReorder="true">
       <GridViewColumn Header=""
                       Width="50"
-                      util:GridViewSort.PropertyName="Type">
-        <GridViewColumn.CellTemplate>
-          <DataTemplate>
-            <Grid Margin="0,2">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="24" />
-                <ColumnDefinition Width="3" />
-              </Grid.ColumnDefinitions>
-
-              <Image Grid.Column="0"
-                     Width="16"
-                     Height="16"
-                     Margin="0,0,0,0"
-                     Source="{Binding  Filepath, Converter={StaticResource img}}"></Image>
-              <Image Grid.Column="0"
-                     Width="16"
-                     Height="16"
-                     Margin="4,0,0,0"
-                     Source="{Binding  Flags, Converter={StaticResource img_overlay}}"></Image>
-            </Grid>
-          </DataTemplate>
-        </GridViewColumn.CellTemplate>
-      </GridViewColumn>
+                      CellTemplate="{StaticResource IconWithStatus}"
+                      util:GridViewSort.PropertyName="Type" />
       <GridViewColumn Header="Module"
                       Width="300"
-                      DisplayMemberBinding="{Binding ModuleName, TargetNullValue='N/A'}"
+                      DisplayMemberBinding="{Binding ModuleLabel, TargetNullValue='N/A'}"
                       util:GridViewSort.PropertyName="ModuleName"
                       HeaderContainerStyle="{StaticResource LeftAlignHeader}" />
       <GridViewColumn Header="Machine"
-                      Width="60"
+                      Width="76"
                       DisplayMemberBinding="{Binding Cpu, TargetNullValue='N/A'}"
                       util:GridViewSort.PropertyName="Cpu"
                       HeaderContainerStyle="{StaticResource LeftAlignHeader}" />
@@ -116,7 +74,7 @@
                       HeaderContainerStyle="{StaticResource LeftAlignHeader}" />
       <GridViewColumn Header="File Size"
                       Width="100"
-                      DisplayMemberBinding="{Binding Filesize, TargetNullValue='N/A', StringFormat={}0x{0:x08}}"
+                      DisplayMemberBinding="{Binding FileSize, TargetNullValue='N/A', StringFormat={}0x{0:x08}}"
                       util:GridViewSort.PropertyName="FileSize"
                       HeaderContainerStyle="{StaticResource LeftAlignHeader}" />
       <GridViewColumn Header="Image Base"
@@ -140,7 +98,7 @@
                       util:GridViewSort.PropertyName="Subsystem"
                       HeaderContainerStyle="{StaticResource LeftAlignHeader}" />
       <GridViewColumn Header="Subsystem Ver."
-                      Width="100"
+                      Width="116"
                       DisplayMemberBinding="{Binding SubsystemVersion, TargetNullValue='N/A'}"
                       util:GridViewSort.PropertyName="SubsystemVersion"
                       HeaderContainerStyle="{StaticResource LeftAlignHeader}" />

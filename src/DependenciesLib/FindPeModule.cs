@@ -1,11 +1,3 @@
-using System;
-using System.IO;
-using System.Collections.Generic;
-using System.Linq;
-using System.Diagnostics;
-
-using Dependencies.ClrPh;
-
 namespace Dependencies;
 
 public enum ModuleSearchStrategy
@@ -23,232 +15,166 @@ public enum ModuleSearchStrategy
     AppInitDLL = 8,
     Fullpath = 9,
     ClrAssembly = 10,
+    ApiSetWithoutHost = 11,
+    ClrRuntime = 12,
+    ArchitectureMismatch = 13,
+    OptionalClrImport = 14,
+    UnresolvedTypeForwarder = 15,
 
     UserDefined = 0xfe,
     NOT_FOUND = 0xff
-};
-
-#region FindPe
+}
 
 /// <summary>
 /// Dll path resolver emulator for the NT Loader.
 /// </summary>
-public class FindPe
+public static class FindPe
 {
-    public static string GetSystemPath(PE RootPe)
+    private const string Clr2Directory = "v2.0.50727";
+    private const string Clr4Directory = "v4.0.30319";
+    private static readonly Version Clr2 = new(2, 0, 0, 0);
+    private static readonly Version Clr4 = new(4, 0, 0, 0);
+    private static readonly string Windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+    private static readonly string FrameworkRoot = Path.Combine(Windows, "Microsoft.NET");
+    private static readonly Dictionary<string, (string Directory, string Store)> FrameworkDirectories = new()
     {
-        if (RootPe.IsArm32Dll())
+        ["x86"] = (Path.Combine(FrameworkRoot, "Framework") + Path.DirectorySeparatorChar, "GAC_32"),
+        ["amd64"] = (Path.Combine(FrameworkRoot, "Framework64") + Path.DirectorySeparatorChar, "GAC_64"),
+        ["arm64"] = (Path.Combine(FrameworkRoot, "FrameworkArm64") + Path.DirectorySeparatorChar, "GAC_ARM64")
+    };
+    internal static readonly string FrameworkGac = Path.Combine(FrameworkRoot, "assembly") + Path.DirectorySeparatorChar;
+    internal static readonly string LegacyGac = Path.Combine(Windows, "assembly") + Path.DirectorySeparatorChar;
+
+    internal static string GetGacStore(string processor) => FrameworkDirectories.GetValueOrDefault(processor).Store;
+
+    // Framework and GAC locations can identify a runtime even without an mscorlib reference.
+    internal static (string Processor, Version Version) GetInstalledFramework(string path)
+    {
+        string ChildDirectory(string parent)
         {
-            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "SysArm32");
-        }
-        else if (RootPe.IsWow64Dll())
-        {
-            return Environment.GetFolderPath(Environment.SpecialFolder.SystemX86);
+            if (!path.StartsWith(parent, StringComparison.OrdinalIgnoreCase))
+                return null;
+            var end = path.IndexOf(Path.DirectorySeparatorChar, parent.Length);
+            return end < 0 ? null : path[parent.Length..end];
         }
 
-        return Environment.GetFolderPath(Environment.SpecialFolder.System);
+        foreach (var (processor, framework) in FrameworkDirectories)
+        {
+            if (ChildDirectory(framework.Directory) is { } directory)
+                return (processor, directory.ToLowerInvariant() switch
+                {
+                    Clr2Directory or "v3.0" or "v3.5" => Clr2,
+                    Clr4Directory => Clr4,
+                    _ => null
+                });
+        }
+
+        var modern = ChildDirectory(FrameworkGac);
+        var store = modern ?? ChildDirectory(LegacyGac);
+        if (store == null)
+            return default;
+
+        var version = modern == null ? Clr2 : Clr4;
+        if (store.Equals("GAC_MSIL", StringComparison.OrdinalIgnoreCase) ||
+            (modern == null && store.Equals("GAC", StringComparison.OrdinalIgnoreCase)))
+            return (null, version);
+
+        foreach (var (processor, framework) in FrameworkDirectories)
+        {
+            if (store.Equals(framework.Store, StringComparison.OrdinalIgnoreCase))
+                return (processor, version);
+        }
+        return default;
     }
 
-    static bool IsFilepathInvalid(string Filepath)
+    public static string GetTargetProcessor(PeSnapshot root)
     {
-        foreach (char InvalidChar in System.IO.Path.GetInvalidFileNameChars())
+        if (root.IsAnyCpu)
         {
-            // do not treat these characters as invalid since the are necessary
-            // for absolute imports
-            // also allow '/' because path env var manages it
-            if (InvalidChar == ':' || InvalidChar == '\\' || InvalidChar == '/')
-                continue;
-
-            if (Filepath.IndexOf(InvalidChar) != -1)
-                return true;
-        }
-
-        return false;
-    }
-
-    static string FindPeFromPath(string ModuleName, List<string> CandidateFolders, string ProcessorArch)
-    {
-        string PeFilePath = null;
-
-        // Filter out "problematic" search paths before it triggers an exception from Path.Combine
-        // see https://github.com/lucasg/Dependencies/issues/49
-        var CuratedCandidateFolders = CandidateFolders.Where(
-            path => !IsFilepathInvalid(path)
-        );
-
-
-        foreach (var CandidatePath in CuratedCandidateFolders)
-        {
-
-            PeFilePath = Path.Combine(CandidatePath, ModuleName);
-            PE TestPe = BinaryCache.LoadPe(PeFilePath);
-
-            if (TestPe != null && TestPe.LoadSuccessful)
+            try
             {
-                Debug.WriteLine("Attempt to load {0:s} {1:s} {2:s}", PeFilePath, TestPe.GetProcessor(), ProcessorArch);
-                if (TestPe.CheckProcessor(ProcessorArch))
-                    return PeFilePath;
+                var file = new FileInfo(root.Filepath);
+                if (GetInstalledFramework(file.FullName).Processor is { } processor)
+                    return processor;
+
+                var configs = ManagedAssemblySearch.FindRuntimeConfigs(file, out var install);
+                if (configs.Length > 0 || install != null || file.Extension.Equals(".exe", StringComparison.OrdinalIgnoreCase))
+                    return ManagedAssemblySearch.GetCommonHostProcessor(file, configs, install) ?? root.Processor;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Fall back to the PE header when the runtime configuration cannot be read.
             }
         }
-
-        return null;
+        return root.Processor;
     }
 
-    public static Tuple<ModuleSearchStrategy, string> FindPeFromDefault(PE RootPe, string ModuleName)
+    public static string GetSystemPath(string processor) => processor switch
     {
-        string WorkingDirectory = Path.GetDirectoryName(RootPe.Filepath);
-        List<string> CustomSearchFolders = new List<string>();
-        SxsEntries SxsCache = SxsManifest.GetSxsEntries(RootPe);
+        "arm" => Path.Combine(Windows, "SysArm32"),
+        "x86" => Environment.GetFolderPath(Environment.SpecialFolder.SystemX86),
+        _ => Environment.SystemDirectory
+    };
 
-        return FindPeFromDefault(
-            RootPe,
-            ModuleName,
-            SxsCache,
-            CustomSearchFolders,
-            WorkingDirectory
-        );
+    internal static string GetFrameworkDirectory(string processorArch, bool useClr2)
+    {
+        if (!FrameworkDirectories.TryGetValue(processorArch, out var framework))
+            framework = FrameworkDirectories["x86"];
+        // Framework 2.0, 3.0 and 3.5 share CLR 2. Do not silently substitute CLR 4 if it is absent.
+        return Path.Combine(framework.Directory, useClr2 ? Clr2Directory : Clr4Directory);
     }
 
-    // default search order :
-    // https://msdn.microsoft.com/en-us/library/windows/desktop/ms682586(v=vs.85).aspx
-    //
-    // if (SafeDllSearchMode) {
-    //      -1. Sxs manifests
-    //      0. KnownDlls list
-    //      1. Loaded PE folder
-    //      2. C:\Windows\(System32 | SysWow64 )
-    //      3. 16-bit system directory   <-- ignored
-    //      4. C:\Windows
-    //      5. %pwd%
-    //      6. AppDatas
-    //      }
-    public static Tuple<ModuleSearchStrategy, string> FindPeFromDefault(PE RootPe, string ModuleName, SxsEntries SxsCache, List<string> CustomSearchFolders, string WorkingDirectory)
+    public static string GetClrAssemblyPath(string processor, string assemblyPath)
     {
-        bool Wow64Dll = RootPe.IsWow64Dll();
-        string ProcessorArch = RootPe.GetProcessor();
-        string RootPeFolder = Path.GetDirectoryName(RootPe.Filepath);
-        string FoundPePath = null;
-
-        Environment.SpecialFolder WindowsSystemFolder = Wow64Dll ?
-            Environment.SpecialFolder.SystemX86 :
-            Environment.SpecialFolder.System;
-        var WindowsSystemFolderPath = RootPe.IsArm32Dll() ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "SysArm32") : Environment.GetFolderPath(WindowsSystemFolder);
-
-        // -1. Look in Sxs manifest (copious reversing needed)
-        // TODO : find dll search order
-        if (SxsCache.Count != 0)
+        // A Framework mscorlib can come from the GAC or a different architecture's CLR.
+        if (assemblyPath.StartsWith(FrameworkRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
+            Path.GetFileName(assemblyPath).Equals("mscorlib.dll", StringComparison.OrdinalIgnoreCase))
         {
-            SxsEntry Entry = SxsCache.Find(SxsItem =>
-                string.Equals(SxsItem.Name, ModuleName, StringComparison.OrdinalIgnoreCase)
-            );
-
-            if (Entry != null)
-            {
-                return new Tuple<ModuleSearchStrategy, string>(ModuleSearchStrategy.SxS, Entry.Path);
-            }
+            var runtime = Path.GetFileName(Path.GetDirectoryName(assemblyPath));
+            var useClr2 = runtime.Equals(Clr2Directory, StringComparison.OrdinalIgnoreCase);
+            return Path.Combine(GetFrameworkDirectory(processor, useClr2), "mscorlib.dll");
         }
 
+        return assemblyPath;
+    }
 
-        // 0. Look in well-known dlls list
-        // HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\Session Manager\KnownDLLs
-        // https://blogs.msdn.microsoft.com/larryosterman/2004/07/19/what-are-known-dlls-anyway/
-        String KnownDll = Phlib.GetKnownDlls(Wow64Dll).Find(x => string.Equals(x, ModuleName, StringComparison.OrdinalIgnoreCase));
-        if (KnownDll != null)
+    public static bool IsExternalModuleReference(string assemblyName, string moduleName)
+    {
+        // Only the runtime's own core library can use these internal bindings.
+        return (assemblyName, moduleName) switch
         {
-            return new Tuple<ModuleSearchStrategy, string>(
-                ModuleSearchStrategy.WellKnownDlls,
-                Path.Combine(WindowsSystemFolderPath, KnownDll)
-            );
+            (_, null or "") => false,
+            ("mscorlib" or "System.Private.CoreLib", "QCall") => false,
+            ("System.Private.CoreLib", "System.Globalization.Native") => false,
+            _ => true
+        };
+    }
+
+    internal static string GetFrameworkProbeDirectory(PeSnapshot declaringAssembly, string moduleName, string processorArch)
+    {
+        if (declaringAssembly == null || Path.GetFileName(moduleName) != moduleName)
+            return null;
+
+        // Framework 3.5 assemblies can import these CLR 2 helpers from outside the runtime directory.
+        if ((moduleName.Equals("mscorwks.dll", StringComparison.OrdinalIgnoreCase) ||
+             moduleName.Equals("fusion.dll", StringComparison.OrdinalIgnoreCase)) &&
+            declaringAssembly.GetMscorlibVersion(processorArch)?.Major == 2 &&
+            ManagedAssemblySearch.FindRuntimeConfigs(new FileInfo(declaringAssembly.Filepath), out _).Length == 0)
+            return GetFrameworkDirectory(processorArch, useClr2: true);
+
+        if (!declaringAssembly.Filepath.StartsWith(FrameworkGac, StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        // Only probe the runtime directory containing the corresponding framework assembly.
+        var runtime = GetFrameworkDirectory(processorArch, useClr2: declaringAssembly.GetMscorlibVersion(processorArch)?.Major == 2);
+        var assembly = Path.GetFileName(declaringAssembly.Filepath);
+        if (!File.Exists(Path.Combine(runtime, assembly)))
+        {
+            runtime = Path.Combine(runtime, "WPF");
+            if (!File.Exists(Path.Combine(runtime, assembly)))
+                return null;
         }
 
-
-        // 1. Look in application folder
-        FoundPePath = FindPeFromPath(ModuleName, new List<string>(new string[] { RootPeFolder }), ProcessorArch);
-        if (FoundPePath != null)
-        {
-            return new Tuple<ModuleSearchStrategy, string>(
-                ModuleSearchStrategy.ApplicationDirectory,
-               FoundPePath
-            );
-        }
-
-        // {2-3-4}. Look in system folders
-        var SystemFolders = new List<string>([
-            WindowsSystemFolderPath,
-            Environment.GetFolderPath(Environment.SpecialFolder.Windows)
-            ]
-        );
-
-        FoundPePath = FindPeFromPath(ModuleName, SystemFolders, ProcessorArch);
-        if (FoundPePath != null)
-        {
-            return new Tuple<ModuleSearchStrategy, string>(
-                ModuleSearchStrategy.WindowsFolder,
-               FoundPePath
-            );
-        }
-
-        // 5. Look in current directory
-        // Ignored for the time being since we can't know from
-        // where the exe is run
-        // TODO : Add a user supplied path emulating %cwd%
-        FoundPePath = FindPeFromPath(ModuleName, new List<string>(new string[] { WorkingDirectory }), ProcessorArch);
-        if (FoundPePath != null)
-        {
-            return new Tuple<ModuleSearchStrategy, string>(
-                ModuleSearchStrategy.WorkingDirectory,
-               FoundPePath
-            );
-        }
-
-        // 6. Look in local app data (check for python for exemple)
-
-
-
-        // 7. Find in PATH
-        string PATH = Environment.GetEnvironmentVariable("PATH");
-        var PATHFolders = new List<string>(PATH.Split(';'));
-
-        // Filter out empty paths, since it resolve to the current working directory
-        // fix https://github.com/lucasg/Dependencies/issues/51
-        PATHFolders = PATHFolders.Where(path => path.Length != 0).ToList();
-
-
-        FoundPePath = FindPeFromPath(ModuleName, PATHFolders, ProcessorArch);
-        if (FoundPePath != null)
-        {
-            return new Tuple<ModuleSearchStrategy, string>(
-                ModuleSearchStrategy.Environment,
-               FoundPePath
-            );
-        }
-
-
-        // 8. Check if it's an absolute import
-        if (ModuleName != "" && (Path.GetFullPath(ModuleName) == ModuleName) && File.Exists(ModuleName))
-        {
-            return new Tuple<ModuleSearchStrategy, string>(
-               ModuleSearchStrategy.Fullpath,
-               ModuleName
-           );
-        }
-
-
-        // 0xff. Allow the user to supply custom search folders, to take into account
-        // specific cases.
-        FoundPePath = FindPeFromPath(ModuleName, CustomSearchFolders, ProcessorArch);
-        if (FoundPePath != null)
-        {
-            return new Tuple<ModuleSearchStrategy, string>(
-                ModuleSearchStrategy.UserDefined,
-               FoundPePath
-            );
-        }
-
-        return new Tuple<ModuleSearchStrategy, string>(
-            ModuleSearchStrategy.NOT_FOUND,
-            null
-        );
+        return runtime;
     }
 }
-#endregion FindPe
