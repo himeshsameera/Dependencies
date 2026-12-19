@@ -9,7 +9,7 @@
     <OutputPath>$(BuildFolder)$(Platform)\$(Configuration)\$(MSBuildProjectName)\</OutputPath>
     <ThirdPartySourcesDir>$(BuildFolder)ThirdPartySources</ThirdPartySourcesDir>
     <BaseIntermediateOutputPath>$(BuildFolder)obj\$(MSBuildProjectName)\$(Platform)\$(Configuration)\</BaseIntermediateOutputPath>
-    <OutDir>$(OutputPath)</OutDir>
+    <OutDir Condition="'$(MSBuildProjectExtension)' == '.vcxproj'">$(OutputPath)</OutDir>
     <IntDir>$(BaseIntermediateOutputPath)</IntDir>
 
     <!-- Assembly metadata -->
@@ -18,14 +18,14 @@
 
     <!-- C# projects -->
     <LangVersion>latest</LangVersion>
-    <TargetFramework>net481</TargetFramework>
-    <TargetFrameworkVersion>v4.8.1</TargetFrameworkVersion>
-    <Platforms>x64;x86;ARM64</Platforms>
+    <TargetFramework Condition="'$(MSBuildProjectExtension)' == '.csproj'">net11.0-windows</TargetFramework>
+    <Platforms>x64;ARM64</Platforms>
     <WarningLevel>9999</WarningLevel>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <CodeAnalysisRuleSet>MinimumRecommendedRules.ruleset</CodeAnalysisRuleSet>
     <PlatformTarget>$(Platform)</PlatformTarget>
-    <Prefer32Bit>false</Prefer32Bit>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
 
     <!-- C++ projects -->
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
@@ -71,7 +71,7 @@
       <ExternalWarningLevel>TurnOffAllWarnings</ExternalWarningLevel>
       <TreatWarningAsError>true</TreatWarningAsError>
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
-      <AdditionalIncludeDirectories>$(ThirdPartySourcesDir)\processhacker\phnt\include;$(ThirdPartySourcesDir)\processhacker\phlib\include;$(ThirdPartySourcesDir)\llvm-demangle\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ThirdPartySourcesDir)\processhacker\phnt\include;$(ThirdPartySourcesDir)\processhacker\phlib\include;$(ThirdPartySourcesDir)\llvm-project\llvm\include;$(MSBuildThisFileDirectory)ThirdPartyCode\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <TreatLinkerWarningAsErrors>true</TreatLinkerWarningAsErrors>

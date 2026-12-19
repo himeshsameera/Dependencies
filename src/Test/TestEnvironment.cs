@@ -1,11 +1,8 @@
-using System;
-using System.IO;
-using System.Threading;
-using System.Threading.Tasks;
 using CliWrap;
 using CliWrap.Buffered;
 using Dependencies.ClrPh;
 using NUnit.Framework;
+using System.IO;
 
 [assembly: Parallelizable(ParallelScope.Children)]
 [assembly: FixtureLifeCycle(LifeCycle.InstancePerTestCase)]
@@ -13,7 +10,7 @@ using NUnit.Framework;
 namespace Dependencies.Test;
 
 [SetUpFixture]
-public class TestEnvironment
+public sealed class TestEnvironment
 {
     [OneTimeSetUp]
     public static void InitializeNativeLibrary()
@@ -26,6 +23,9 @@ public class TestEnvironment
     {
         return Path.Combine(TestContext.CurrentContext.TestDirectory, "TestData", fileName);
     }
+
+    public static string FrameworkDirectory(string framework) =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Microsoft.NET", framework, "v4.0.30319");
 
     public static (int ExitCode, string StandardOutput, string StandardError) RunCli(params string[] arguments)
     {

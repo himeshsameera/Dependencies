@@ -3,16 +3,83 @@
                     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
                     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
                     xmlns:local="clr-namespace:Dependencies"
-                    xmlns:util="clr-namespace:Wpf.Util"
                     xmlns:properties="clr-namespace:Dependencies.Properties"
-                    mc:Ignorable="d"
-                    x:Class="DependencyCustomListView">
+                    mc:Ignorable="d">
+  <!-- Style for the Clear Button -->
+  <Style x:Key="ClearButtonStyle"
+         TargetType="{x:Type Button}">
+    <Setter Property="BorderBrush"
+            Value="Transparent" />
+    <Setter Property="Background"
+            Value="Transparent" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="{x:Type Button}">
+          <Border x:Name="border"
+                  CornerRadius="2"
+                  Background="{TemplateBinding Background}"
+                  BorderThickness="1"
+                  BorderBrush="{TemplateBinding BorderBrush}"
+                  Width="16"
+                  Height="16"
+                  SnapsToDevicePixels="True">
+            <Grid Width="8"
+                  Height="8"
+                  HorizontalAlignment="Center"
+                  VerticalAlignment="Center">
+              <Path x:Name="path1"
+                    Stroke="#ADADAD"
+                    Data="M0,0 L8,8"
+                    StrokeThickness="2" />
+              <Path x:Name="path2"
+                    Stroke="#ADADAD"
+                    Data="M8,0 L0,8"
+                    StrokeThickness="2" />
+            </Grid>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver"
+                     Value="True">
+              <Setter Property="BorderBrush"
+                      Value="#ADADAD" />
+              <Setter Property="Background"
+                      Value="WhiteSmoke" />
+              <Setter Property="Stroke"
+                      TargetName="path1"
+                      Value="DarkRed" />
+              <Setter Property="Stroke"
+                      TargetName="path2"
+                      Value="DarkRed" />
+            </Trigger>
+            <Trigger Property="IsPressed"
+                     Value="True">
+              <Setter Property="Background">
+                <Setter.Value>
+                  <LinearGradientBrush EndPoint="0,1"
+                                       StartPoint="0,0">
+                    <GradientStop Color="#FFADADAD"
+                                  Offset="0" />
+                    <GradientStop Color="White"
+                                  Offset="0.5" />
+                    <GradientStop Color="White"
+                                  Offset="1" />
+                  </LinearGradientBrush>
+                </Setter.Value>
+              </Setter>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+
+  <BooleanToVisibilityConverter x:Key="BooleanToVisibility" />
   <Style x:Key="LeftAlignHeader"
          TargetType="{x:Type GridViewColumnHeader}">
-    <Setter Property="HorizontalContentAlignment"
-            Value="Left"></Setter>
-    <Setter Property="Padding"
-            Value="5,0,0,0"></Setter>
+    <Setter Property="HorizontalContentAlignment" Value="Left" />
+    <!-- Leave room for the sort icon at the right edge. -->
+    <Setter Property="Padding" Value="5,0,19,0" />
   </Style>
 
   <Style x:Key="DependencyCustomListViewItem"
@@ -21,10 +88,10 @@
             Value="Stretch" />
     <Setter Property="FontFamily"
             Value="{Binding Source={x:Static properties:Settings.Default}, Path=Font, Mode=OneWay}" />
+    <!-- A ContextMenu has its own visual tree. Keep its owning list available through PlacementTarget. -->
+    <Setter Property="Tag" Value="{Binding RelativeSource={RelativeSource AncestorType=local:DependencyCustomListView}}" />
     <Setter Property="ContextMenu"
             Value="{DynamicResource ResourceKey=ItemContextMenu}" />
-    <Setter Property="ToolTip"
-            Value="{Binding Status }" />
   </Style>
 
   <Style x:Key="DependencyCustomListViewStyle"
@@ -33,8 +100,6 @@
             Value="Stretch" />
     <Setter Property="VerticalContentAlignment"
             Value="Stretch" />
-    <Setter Property="util:GridViewSort.AutoSort"
-            Value="True" />
     <Setter Property="ItemContainerStyle"
             Value="{StaticResource DependencyCustomListViewItem}" />
     <Setter Property="Template">
@@ -59,12 +124,14 @@
               </ScrollViewer>
 
 
-              <!-- TargetControl is patched at runtime -->
-              <local:FilterControl x:Name="PART_SearchBar"
-                                   Height="25"
-                                   Grid.Row="1"
-                                   FilterTextBindingPath="{TemplateBinding SearchListFilter}"
-                                   FilterFiringInterval="20" />
+              <DockPanel Grid.Row="1" Height="25"
+                         Visibility="{Binding IsSearchVisible, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource BooleanToVisibility}}">
+                <Label Target="{Binding ElementName=SearchBox}">Search</Label>
+                <Button DockPanel.Dock="Right" Style="{StaticResource ClearButtonStyle}"
+                        Command="{Binding ClearFilterCommand, RelativeSource={RelativeSource TemplatedParent}}" />
+                <TextBox x:Name="SearchBox" VerticalContentAlignment="Center"
+                         Text="{Binding FilterText, RelativeSource={RelativeSource TemplatedParent}, UpdateSourceTrigger=PropertyChanged, Delay=40}" />
+              </DockPanel>
             </Grid>
           </Border>
         </ControlTemplate>

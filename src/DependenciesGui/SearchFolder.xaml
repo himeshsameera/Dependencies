@@ -33,7 +33,7 @@
              Height="26"
              Margin="0,2" />
 
-      <TextBox Text="{Binding Path=WorkingDirectory, Mode=OneWay}"
+      <TextBox Text="{Binding Folders.WorkingDirectory}"
                Name="WorkingDirectoryTextBox"
                TextWrapping="Wrap"
                HorizontalContentAlignment="Stretch"
@@ -44,7 +44,7 @@
 
       <Button Content="..."
               Margin="2,5,0,5"
-              Click="OnBinaryWorkindDirectoryChange"
+              Command="{Binding Folders.ChangeWorkingDirectoryCommand}"
               Grid.Column="2" />
     </Grid>
 
@@ -70,7 +70,8 @@
           <ColumnDefinition Width="80" />
         </Grid.ColumnDefinitions>
 
-        <ListBox ItemsSource="{Binding Path=SearchFolders}"
+        <ListBox ItemsSource="{Binding Folders.SearchFolders}"
+                 SelectedItem="{Binding Folders.SelectedFolder}"
                  Name="SearchFoldersList"
                  Height="auto"
                  Margin="2,0,0,0"
@@ -84,7 +85,6 @@
                  DragOver="SearchFolder_DragOver"
                  DragLeave="SearchFolder_DragLeave"
                  MouseDoubleClick="SearchFoldersList_MouseDoubleClick"
-                 SelectionChanged="OnSearchFolderViewSelectedItemChanged"
                  Background="#FFE2E2E2"
                  FontSize="10"
                  Grid.Column="0">
@@ -92,8 +92,8 @@
             <DataTemplate>
               <Grid>
                 <TextBlock Text="{Binding Path=Folder}" />
-                <TextBox Text="{Binding Path=Folder}"
-                         Visibility="{Binding IsEditable, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                <TextBox Text="{Binding Folder, UpdateSourceTrigger=PropertyChanged}"
+                         Visibility="{Binding IsEditable, Converter={StaticResource BooleanToVisibility}}" />
               </Grid>
             </DataTemplate>
           </ListBox.ItemTemplate>
@@ -114,37 +114,37 @@
           <Button Content="New"
                   Height="20"
                   Margin="2,0,2,10"
-                  Click="OnNewEntry"
+                  Command="{Binding Folders.NewEntryCommand}"
                   Grid.Row="0" />
 
           <Button Content="Edit"
                   Height="20"
                   Margin="2,0,2,10"
-                  Click="OnEditEntry"
+                  Command="{Binding Folders.EditEntryCommand}"
                   Grid.Row="1" />
 
           <Button Content="Browse ..."
                   Height="20"
                   Margin="2,0,2,10"
-                  Click="OnBrowseEntry"
+                  Command="{Binding Folders.BrowseEntryCommand}"
                   Grid.Row="2" />
 
           <Button Content="Delete"
                   Height="20"
                   Margin="2,0,2,10"
-                  Click="OnDeleteEntry"
+                  Command="{Binding Folders.DeleteEntryCommand}"
                   Grid.Row="3" />
 
           <Button Content="Move Up"
                   Height="20"
                   Margin="2,0,2,10"
-                  Click="OnMoveUpEntry"
+                  Command="{Binding Folders.MoveUpCommand}"
                   Grid.Row="5" />
 
           <Button Content="Move Down"
                   Height="20"
                   Margin="2,0,2,10"
-                  Click="OnMoveDownEntry"
+                  Command="{Binding Folders.MoveDownCommand}"
                   Grid.Row="6" />
         </Grid>
       </Grid>
@@ -160,13 +160,13 @@
       <Button Content="Cancel"
               Height="20"
               Margin="2 0 2 0"
-              Click="OnCancel"
+              Command="{Binding CancelCommand}"
               Grid.Column="1" />
 
       <Button Content="OK"
               Height="20"
               Margin="2 0 2 0"
-              Click="OnValidate"
+              Command="{Binding SaveCommand}"
               Grid.Column="2" />
     </Grid>
   </Grid>

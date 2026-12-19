@@ -9,71 +9,38 @@
                                 mc:Ignorable="d"
                                 d:DesignHeight="300"
                                 d:DesignWidth="300"
-                                Style="{StaticResource DependencyCustomListViewStyle}"
-                                SearchListFilter="FilterName"
-                                CopyHandler="ImportCopyHandler">
-
-  <local:DependencyCustomListView.CommandBindings>
-    <CommandBinding Command="local:DependencyImportList.CopyValuesCommand"
-                    Executed="ImportListCopySelectedValues"></CommandBinding>
-  </local:DependencyCustomListView.CommandBindings>
-
+                                Style="{StaticResource DependencyCustomListViewStyle}" x:Name="SymbolList">
+  <local:DependencyCustomListView.InputBindings>
+    <KeyBinding Gesture="Ctrl+Shift+C" Command="{Binding SelectedItem.CopyNameCommand, ElementName=SymbolList}" />
+    <KeyBinding Gesture="Alt+Enter" Command="{Binding SelectedItem.QueryApiCommand, ElementName=SymbolList}" />
+  </local:DependencyCustomListView.InputBindings>
   <local:DependencyCustomListView.Resources>
-    <ContextMenu x:Key="ItemContextMenu">
+    <ContextMenu x:Key="ItemContextMenu" DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
       <MenuItem Header="Copy"
-                Command="local:DependencyImportList.CopyValuesCommand"
-                InputGestureText="Ctrl+C"
-                IsEnabled="True" />
-      <MenuItem HeaderStringFormat="Copy {0:s}"
-                Header="{Binding DataContext.Name, RelativeSource={RelativeSource Mode=FindAncestor, AncestorType=Grid}}"
-                Command="{Binding Path=DataContext.CopyValue, RelativeSource={RelativeSource Mode=FindAncestor, AncestorType={x:Type Grid},AncestorLevel=1 }}"
-                CommandParameter="{Binding DataContext.Name, RelativeSource={RelativeSource Mode=FindAncestor, AncestorType=Grid }}"
-                InputGestureText="Ctrl+Maj+C"
-                IsEnabled="True" />
-      <MenuItem Header="Select All"
-                Command="ApplicationCommands.SelectAll"
-                IsEnabled="True" />
-      <Separator Height="3"
-                 Margin="-1,0,0,0" />
-      <MenuItem Header="_Undecorate C++ Functions"
-                Height="26"
-                InputGestureText="F10"
-                IsCheckable="True"
-                IsChecked="{Binding Source={x:Static properties:Settings.Default}, Path=Undecorate, Mode=TwoWay }" />
-      <Separator Height="3"
-                 Margin="-1,0,0,0" />
-      <MenuItem Header="Lookup Import function on MSDN"
-                Command="{Binding Path=DataContext.QueryImportApi, RelativeSource={RelativeSource Mode=FindAncestor, AncestorType={x:Type Grid},AncestorLevel=1 }}"
-                CommandParameter="{Binding DataContext , RelativeSource={RelativeSource Mode=FindAncestor, AncestorType=Grid}}"
-                InputGestureText="Alt+Enter"
-                IsEnabled="True" />
+                Command="{Binding PlacementTarget.Tag.CopySelectedCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                InputGestureText="Ctrl+C" />
+      <MenuItem HeaderStringFormat="Copy {0}" Header="{Binding Name}"
+                Command="{Binding CopyNameCommand}" InputGestureText="Ctrl+Shift+C" />
+      <MenuItem Header="Select All" Command="ApplicationCommands.SelectAll" />
+      <Separator />
+      <MenuItem Header="_Undecorate C++ Functions" InputGestureText="F10" IsCheckable="True"
+                IsChecked="{Binding Source={x:Static properties:Settings.Default}, Path=Undecorate, Mode=TwoWay}" />
+      <Separator />
+      <MenuItem Header="Look up import on Microsoft Learn" Command="{Binding QueryApiCommand}" InputGestureText="Alt+Enter" />
     </ContextMenu>
   </local:DependencyCustomListView.Resources>
 
-
   <local:DependencyCustomListView.View>
     <GridView AllowsColumnReorder="true">
-      <GridViewColumn Width="40"
-                      Header="PI"
+      <GridViewColumn Width="65"
+                      Header="Imports"
+                      CellTemplate="{StaticResource IconWithStatus}"
                       util:GridViewSort.PropertyName="Type">
         <GridViewColumn.HeaderContainerStyle>
-          <Style TargetType="{x:Type GridViewColumnHeader}">
-            <Setter Property="Control.ToolTip"
-                    Value="Selected's module imports" />
-            <Setter Property="HorizontalContentAlignment"
-                    Value="Left"></Setter>
-            <Setter Property="Padding"
-                    Value="5,0,0,0"></Setter>
+          <Style TargetType="{x:Type GridViewColumnHeader}" BasedOn="{StaticResource LeftAlignHeader}">
+            <Setter Property="ToolTip" Value="Selected module's imports" />
           </Style>
         </GridViewColumn.HeaderContainerStyle>
-
-        <GridViewColumn.CellTemplate>
-          <DataTemplate>
-            <Image Width="30"
-                   Height="14"
-                   Source="{Binding IconUri}" />
-          </DataTemplate>
-        </GridViewColumn.CellTemplate>
       </GridViewColumn>
       <GridViewColumn Header="Ordinal"
                       Width="140"
@@ -104,18 +71,13 @@
                       HeaderContainerStyle="{StaticResource LeftAlignHeader}" />
       <GridViewColumn Header="Module"
                       Width="300"
-                      DisplayMemberBinding="{Binding ModuleName}"
+                      DisplayMemberBinding="{Binding ModuleLabel}"
                       util:GridViewSort.PropertyName="ModuleName"
                       HeaderContainerStyle="{StaticResource LeftAlignHeader}" />
       <GridViewColumn Header="Delayed"
                       Width="100"
                       DisplayMemberBinding="{Binding DelayImport}"
                       util:GridViewSort.PropertyName="DelayImport"
-                      HeaderContainerStyle="{StaticResource LeftAlignHeader}" />
-      <GridViewColumn Header="Demangler"
-                      Width="250"
-                      DisplayMemberBinding="{Binding Demangler}"
-                      util:GridViewSort.PropertyName="Name"
                       HeaderContainerStyle="{StaticResource LeftAlignHeader}" />
     </GridView>
   </local:DependencyCustomListView.View>

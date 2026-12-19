@@ -1,10 +1,10 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <RootNamespace>Dependencies</RootNamespace>
-    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Test" />
     <ProjectReference Include="..\ClrPhlib\ClrPhlib.vcxproj" />
     <ProjectReference Include="..\ThirdPartyCode\LibSxS.csproj" />
   </ItemGroup>
