@@ -1,0 +1,70 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:local="clr-namespace:Dependencies"
+                    xmlns:svg="http://sharpvectors.codeplex.com/svgc/">
+  <svg:SvgImageExtension x:Key="ApplicationIcon" Source="Icons/ApplicationConnectionDiagram.svg" AppName="DependenciesGui" />
+  <svg:SvgImageExtension x:Key="TreeViewIcon" Source="Icons/TreeView.svg" AppName="DependenciesGui" />
+  <svg:SvgImageExtension x:Key="SortAscendingIcon" Source="Icons/SortAscending.svg" AppName="DependenciesGui" />
+  <svg:SvgImageExtension x:Key="SortDescendingIcon" Source="Icons/SortDescending.svg" AppName="DependenciesGui" />
+
+  <Style x:Key="RowIcon" TargetType="Image">
+    <Setter Property="Width" Value="16" />
+    <Setter Property="Height" Value="16" />
+    <Setter Property="StretchDirection" Value="DownOnly" />
+    <Style.Triggers>
+      <Trigger Property="Source" Value="{x:Null}">
+        <Setter Property="Visibility" Value="Collapsed" />
+      </Trigger>
+      <Trigger Property="DataContext" Value="{x:Static local:IconKind.Executable}">
+        <Setter Property="Source" Value="{svg:SvgImage Source=Icons/Win32Application.svg, AppName=DependenciesGui}" />
+      </Trigger>
+      <Trigger Property="DataContext" Value="{x:Static local:IconKind.Dll}">
+        <Setter Property="Source" Value="{svg:SvgImage Source=Icons/ModuleFile.svg, AppName=DependenciesGui}" />
+      </Trigger>
+      <Trigger Property="DataContext" Value="{x:Static local:IconKind.Driver}">
+        <Setter Property="Source" Value="{svg:SvgImage Source=Icons/Driver.svg, AppName=DependenciesGui}" />
+      </Trigger>
+      <Trigger Property="DataContext" Value="{x:Static local:IconKind.Assembly}">
+        <Setter Property="Source" Value="{svg:SvgImage Source=Icons/Assembly.svg, AppName=DependenciesGui}" />
+      </Trigger>
+      <Trigger Property="DataContext" Value="{x:Static local:IconKind.Binary}">
+        <Setter Property="Source" Value="{svg:SvgImage Source=Icons/BinaryFile.svg, AppName=DependenciesGui}" />
+      </Trigger>
+      <Trigger Property="DataContext" Value="{x:Static local:IconKind.C}">
+        <Setter Property="Source" Value="{svg:SvgImage Source=Icons/CFile.svg, AppName=DependenciesGui}" />
+      </Trigger>
+      <Trigger Property="DataContext" Value="{x:Static local:IconKind.Cpp}">
+        <Setter Property="Source" Value="{svg:SvgImage Source=Icons/CPPFileNode.svg, AppName=DependenciesGui}" />
+      </Trigger>
+      <Trigger Property="DataContext" Value="{x:Static local:IconKind.Ordinal}">
+        <Setter Property="Source" Value="{svg:SvgImage Source=Icons/Numeric.svg, AppName=DependenciesGui}" />
+      </Trigger>
+      <Trigger Property="DataContext" Value="{x:Static local:IconKind.DelayLoad}">
+        <Setter Property="Source" Value="{svg:SvgImage Source=Icons/Time.svg, AppName=DependenciesGui}" />
+      </Trigger>
+      <Trigger Property="DataContext" Value="{x:Static local:IconKind.Export}">
+        <Setter Property="Source" Value="{svg:SvgImage Source=Icons/Export.svg, AppName=DependenciesGui}" />
+      </Trigger>
+      <Trigger Property="DataContext" Value="{x:Static local:IconKind.Forwarded}">
+        <Setter Property="Source" Value="{svg:SvgImage Source=Icons/Import.svg, AppName=DependenciesGui}" />
+      </Trigger>
+      <Trigger Property="DataContext" Value="{x:Static local:IconKind.Found}">
+        <Setter Property="Source" Value="{svg:SvgImage Source=Icons/StatusOK.svg, AppName=DependenciesGui}" />
+      </Trigger>
+      <Trigger Property="DataContext" Value="{x:Static local:IconKind.Missing}">
+        <Setter Property="Source" Value="{svg:SvgImage Source=Icons/StatusError.svg, AppName=DependenciesGui}" />
+      </Trigger>
+      <Trigger Property="DataContext" Value="{x:Static local:IconKind.Warning}">
+        <Setter Property="Source" Value="{svg:SvgImage Source=Icons/StatusWarning.svg, AppName=DependenciesGui}" />
+      </Trigger>
+    </Style.Triggers>
+  </Style>
+
+  <DataTemplate x:Key="IconWithStatus">
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+      <Image x:Name="Icon" Style="{StaticResource RowIcon}" DataContext="{Binding Icon}" />
+      <Image x:Name="StatusIcon" Style="{StaticResource RowIcon}" DataContext="{Binding StatusIcon}" />
+      <Image Style="{StaticResource RowIcon}" DataContext="{Binding AdditionalStatusIcon}" />
+    </StackPanel>
+  </DataTemplate>
+</ResourceDictionary>
