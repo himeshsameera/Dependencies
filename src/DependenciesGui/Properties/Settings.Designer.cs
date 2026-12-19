@@ -73,46 +73,31 @@ internal sealed partial class Settings : global::System.Configuration.Applicatio
 
     [global::System.Configuration.UserScopedSettingAttribute()]
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-    [global::System.Configuration.DefaultSettingValueAttribute("0")]
-    public byte RecentFilesIndex
+    [global::System.Configuration.DefaultSettingValueAttribute("False")]
+    public bool RecursiveAnalysisByDefault
     {
         get
         {
-            return ((byte)(this["RecentFilesIndex"]));
+            return ((bool)(this["RecursiveAnalysisByDefault"]));
         }
         set
         {
-            this["RecentFilesIndex"] = value;
+            this["RecursiveAnalysisByDefault"] = value;
         }
     }
 
     [global::System.Configuration.UserScopedSettingAttribute()]
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-    [global::System.Configuration.DefaultSettingValueAttribute("peview.exe")]
-    public string PeViewerPath
+    [global::System.Configuration.DefaultSettingValueAttribute("True")]
+    public bool InfiniteDepth
     {
         get
         {
-            return ((string)(this["PeViewerPath"]));
+            return ((bool)(this["InfiniteDepth"]));
         }
         set
         {
-            this["PeViewerPath"] = value;
-        }
-    }
-
-    [global::System.Configuration.UserScopedSettingAttribute()]
-    [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-    [global::System.Configuration.DefaultSettingValueAttribute("ChildOnly")]
-    public string TreeBuildBehaviour
-    {
-        get
-        {
-            return ((string)(this["TreeBuildBehaviour"]));
-        }
-        set
-        {
-            this["TreeBuildBehaviour"] = value;
+            this["InfiniteDepth"] = value;
         }
     }
 
@@ -170,21 +155,6 @@ internal sealed partial class Settings : global::System.Configuration.Applicatio
         set
         {
             this["TreeDepth"] = value;
-        }
-    }
-
-    [global::System.Configuration.UserScopedSettingAttribute()]
-    [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-    [global::System.Configuration.DefaultSettingValueAttribute("True")]
-    public bool BinaryCacheOptionValue
-    {
-        get
-        {
-            return ((bool)(this["BinaryCacheOptionValue"]));
-        }
-        set
-        {
-            this["BinaryCacheOptionValue"] = value;
         }
     }
 }

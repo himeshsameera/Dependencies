@@ -1,416 +1,164 @@
-using System;
-using System.Collections.Generic;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Microsoft.Win32;
 using System.Collections.ObjectModel;
-using System.Linq;
 using System.IO;
-using System.Threading.Tasks;
 using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Data;
-using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
-using System.ComponentModel;
-using System.Windows.Forms;
 
 namespace Dependencies;
 
-public class SearchFolderItem : INotifyPropertyChanged
+public sealed partial class SearchFolderItem : ObservableObject
 {
-    public event PropertyChangedEventHandler PropertyChanged;
-
-    protected void OnPropertyChanged(string info)
-    {
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(info));
-    }
-
-    public string Folder
-    {
-        get { return folder; }
-        set { folder = value; OnPropertyChanged("Folder"); }
-    }
-
-    public Boolean IsEditable
-    {
-        get { return is_editable; }
-        set { is_editable = value; OnPropertyChanged("IsEditable"); }
-    }
-
-    public bool Dummy { get; set; }
-
+    [ObservableProperty]
     private string folder;
-    private Boolean is_editable;
+
+    [ObservableProperty]
+    private bool isEditable;
 }
 
-/// <summary>
-/// Logique d'interaction pour SearchFolder.xaml
-/// </summary>
-public partial class SearchFolder : Window
+public sealed partial class SearchFolderViewModel : ObservableObject
 {
-    private DependencyWindow _SelectedItem;
-    private ObservableCollection<SearchFolderItem> _CustomSearchFolders;
-    private string _working_directory;
+    public ObservableCollection<SearchFolderItem> SearchFolders { get; }
 
-    public SearchFolder(DependencyWindow SelectedItem)
+    [ObservableProperty]
+    private string workingDirectory;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(EditEntryCommand))]
+    [NotifyCanExecuteChangedFor(nameof(DeleteEntryCommand))]
+    [NotifyCanExecuteChangedFor(nameof(MoveUpCommand))]
+    [NotifyCanExecuteChangedFor(nameof(MoveDownCommand))]
+    private SearchFolderItem selectedFolder;
+
+    public SearchFolderViewModel(string workingDirectory, IEnumerable<string> folders)
     {
-        _SelectedItem = SelectedItem;
-        _working_directory = SelectedItem.RootFolder;
-        _CustomSearchFolders = new ObservableCollection<SearchFolderItem>();
-        foreach (var item in SelectedItem.CustomSearchFolders)
-        {
-            _CustomSearchFolders.Add(
-                new SearchFolderItem()
-                {
-                    Folder = item,
-                    Dummy = false,
-                    IsEditable = false,
-                }
-            );
-        }
+        WorkingDirectory = workingDirectory;
+        SearchFolders = new(folders.Select(folder => new SearchFolderItem { Folder = folder }));
+        SearchFolders.CollectionChanged += (_, _) => UpdateMoveCommands();
+    }
 
-        EnsureSearchFolderHasDummyEntry();
+    partial void OnSelectedFolderChanged(SearchFolderItem oldValue, SearchFolderItem newValue)
+    {
+        if (oldValue != null)
+            oldValue.IsEditable = false;
+    }
 
-        // bind window to observable collections
-        this.DataContext = this;
+    private bool HasSelection => SelectedFolder != null;
+    private bool CanMoveUp => HasSelection && SearchFolders.IndexOf(SelectedFolder) > 0;
+    private bool CanMoveDown => HasSelection && SearchFolders.IndexOf(SelectedFolder) < SearchFolders.Count - 1;
+
+    private void UpdateMoveCommands()
+    {
+        MoveUpCommand.NotifyCanExecuteChanged();
+        MoveDownCommand.NotifyCanExecuteChanged();
+    }
+
+    [RelayCommand]
+    private void ChangeWorkingDirectory()
+    {
+        var dialog = new OpenFolderDialog { InitialDirectory = WorkingDirectory };
+        if (dialog.ShowDialog() == true)
+            WorkingDirectory = dialog.FolderName;
+    }
+
+    [RelayCommand]
+    private void NewEntry()
+    {
+        var item = new SearchFolderItem { IsEditable = true };
+        SearchFolders.Add(item);
+        SelectedFolder = item;
+    }
+
+    [RelayCommand(CanExecute = nameof(HasSelection))]
+    private void EditEntry() => SelectedFolder.IsEditable = true;
+
+    [RelayCommand]
+    private void BrowseEntry()
+    {
+        var dialog = new OpenFolderDialog { InitialDirectory = SelectedFolder?.Folder ?? WorkingDirectory };
+        if (dialog.ShowDialog() != true)
+            return;
+
+        if (SelectedFolder?.IsEditable != true)
+            NewEntry();
+        SelectedFolder.Folder = dialog.FolderName;
+        SelectedFolder.IsEditable = false;
+    }
+
+    [RelayCommand(CanExecute = nameof(HasSelection))]
+    private void DeleteEntry()
+    {
+        var item = SelectedFolder;
+        SelectedFolder = null;
+        SearchFolders.Remove(item);
+    }
+
+    [RelayCommand(CanExecute = nameof(CanMoveUp))]
+    private void MoveUp() => Move(-1);
+
+    [RelayCommand(CanExecute = nameof(CanMoveDown))]
+    private void MoveDown() => Move(1);
+
+    private void Move(int offset)
+    {
+        var index = SearchFolders.IndexOf(SelectedFolder);
+        SearchFolders.Move(index, index + offset);
+    }
+}
+
+public sealed partial class SearchFolder : Window
+{
+    private readonly DependencyWindow tab;
+    public SearchFolderViewModel Folders { get; }
+
+    public SearchFolder(DependencyWindow tab)
+    {
+        this.tab = tab;
+        Folders = new(tab.WorkingDirectory, tab.CustomSearchFolders);
         InitializeComponent();
+        DataContext = this;
     }
 
-    public ObservableCollection<SearchFolderItem> SearchFolders
+    [RelayCommand]
+    private void Cancel() => Close();
+
+    [RelayCommand]
+    private async Task SaveAsync()
     {
-        get
+        var paths = Folders.SearchFolders.Select(item => item.Folder).Where(path => !string.IsNullOrWhiteSpace(path)).ToList();
+        var changed = !paths.SequenceEqual(tab.CustomSearchFolders) || Folders.WorkingDirectory != tab.WorkingDirectory;
+        Close();
+        if (changed)
         {
-            return _CustomSearchFolders;
-            //return (ObservableCollection < SearchFolderItem >) _CustomSearchFolders.Where(sf => !sf.Dummy);
-        }
-    }
-
-    public string WorkingDirectory
-    {
-        get { return _working_directory; }
-        set { _working_directory = value; this.WorkingDirectoryTextBox.Text = value; }
-    }
-
-    private void OnChangeSearchFolder(object sender, RoutedEventArgs e)
-    {
-        System.Windows.Controls.Button selectedButton = sender as System.Windows.Controls.Button;
-        SearchFolderItem selectedItem = (SearchFolderItem)(selectedButton.DataContext as System.Windows.Controls.ListBoxItem).Content;
-
-        FolderBrowserDialog InputFileNameDlg = new FolderBrowserDialog();
-        if (InputFileNameDlg.ShowDialog() != System.Windows.Forms.DialogResult.OK)
-            return;
-
-        var selectedPath = InputFileNameDlg.SelectedPath;
-
-
-        selectedItem.Folder = selectedPath;
-        selectedItem.Dummy = false;
-
-
-        EnsureSearchFolderHasDummyEntry();
-    }
-
-    private void OnRemoveSearchFolder(object sender, RoutedEventArgs e)
-    {
-        System.Windows.Controls.Button selectedButton = sender as System.Windows.Controls.Button;
-        SearchFolderItem selectedItem = (SearchFolderItem)(selectedButton.DataContext as System.Windows.Controls.ListBoxItem).Content;
-
-        _CustomSearchFolders.Remove(selectedItem);
-
-        EnsureSearchFolderHasDummyEntry();
-    }
-
-    private void EnsureSearchFolderHasDummyEntry()
-    {
-        // add a dummy entry if necessary
-        if (_CustomSearchFolders.Count == 0 || !_CustomSearchFolders.Last().Dummy)
-        {
-            _CustomSearchFolders.Add(
-                new SearchFolderItem()
-                {
-                    Folder = null,
-                    Dummy = true,
-                    IsEditable = false,
-                }
-            );
-        }
-    }
-
-    private void OnBinaryWorkindDirectoryChange(object sender, RoutedEventArgs e)
-    {
-        FolderBrowserDialog InputFileNameDlg = new FolderBrowserDialog()
-        {
-            SelectedPath = WorkingDirectory
-        };
-
-
-        if (InputFileNameDlg.ShowDialog() != System.Windows.Forms.DialogResult.OK)
-            return;
-
-        WorkingDirectory = InputFileNameDlg.SelectedPath;
-    }
-
-    private void OnCancel(object sender, RoutedEventArgs e)
-    {
-        this.Close();
-    }
-
-    private void OnValidate(object sender, RoutedEventArgs e)
-    {
-        var nonDummySearchFolders = _CustomSearchFolders.ToList()
-                                            .FindAll(item => !item.Dummy)
-                                            .Select(i => i.Folder)
-                                            .ToList();
-
-        // do not launch analysis again if there is no modifications
-        bool searchFoldersChanged = (_SelectedItem.CustomSearchFolders != nonDummySearchFolders) || (WorkingDirectory != _SelectedItem.WorkingDirectory);
-
-        this.Close();
-
-        if (searchFoldersChanged)
-        {
-            _SelectedItem.CustomSearchFolders = nonDummySearchFolders;
-            _SelectedItem.WorkingDirectory = WorkingDirectory;
-
-            // Force refresh
-            _SelectedItem.InitializeView();
-        }
-    }
-
-    private void OnNewEntry(object sender, RoutedEventArgs e)
-    {
-        EnsureSearchFolderHasDummyEntry();
-
-        // The last entry is always a dummy one, so we can use it
-        SearchFolderItem newItem = _CustomSearchFolders.Last();
-
-        newItem.Dummy = false;
-        newItem.IsEditable = true;
-        newItem.PropertyChanged += SearchFolder_PropertyChanged;
-
-
-
-        EnsureSearchFolderHasDummyEntry();
-    }
-
-    private void OnEditEntry(object sender, RoutedEventArgs e)
-    {
-        SearchFolderItem selectedItem = (SearchFolderItem)SearchFoldersList.SelectedItem;
-        if (selectedItem == null)
-        {
-            return;
-        }
-
-        selectedItem.IsEditable = true;
-        selectedItem.PropertyChanged += SearchFolder_PropertyChanged;
-
-        foreach (var sfi in _CustomSearchFolders)
-        {
-            if (sfi != selectedItem)
-            {
-                sfi.IsEditable = false;
-            }
-        }
-
-        EnsureSearchFolderHasDummyEntry();
-    }
-
-    private void OnBrowseEntry(object sender, RoutedEventArgs e)
-    {
-        // Ask the user for a path
-        FolderBrowserDialog InputFileNameDlg = new FolderBrowserDialog();
-        if (InputFileNameDlg.ShowDialog() != System.Windows.Forms.DialogResult.OK)
-            return;
-
-        var selectedPath = InputFileNameDlg.SelectedPath;
-
-        // Either edit the selected item or add a new one
-        SearchFolderItem selectedItem = (SearchFolderItem)SearchFoldersList.SelectedItem;
-        if (selectedItem == null || !selectedItem.IsEditable)
-        {
-            // The last entry is always a dummy one, so we can use it
-            selectedItem = _CustomSearchFolders.Last();
-        }
-
-
-        selectedItem.Folder = selectedPath;
-        selectedItem.Dummy = false;
-        selectedItem.IsEditable = true;
-
-        foreach (var sfi in _CustomSearchFolders)
-        {
-            if (sfi != selectedItem)
-            {
-                sfi.IsEditable = false;
-            }
-        }
-
-        EnsureSearchFolderHasDummyEntry();
-    }
-
-    private void OnDeleteEntry(object sender, RoutedEventArgs e)
-    {
-        SearchFolderItem selectedItem = (SearchFolderItem)SearchFoldersList.SelectedItem;
-        if (selectedItem == null)
-        {
-            return;
-        }
-
-        _CustomSearchFolders.Remove(selectedItem);
-
-        EnsureSearchFolderHasDummyEntry();
-    }
-
-    private void OnMoveUpEntry(object sender, RoutedEventArgs e)
-    {
-        SearchFolderItem selectedItem = (SearchFolderItem)SearchFoldersList.SelectedItem;
-        if (selectedItem == null)
-        {
-            return;
-        }
-
-        // Dummy entry stays last
-        if (selectedItem.Dummy)
-        {
-            return;
-        }
-
-        // No need to move up the first entry
-        int index = _CustomSearchFolders.IndexOf(selectedItem);
-        if (index == 0)
-        {
-            return;
-        }
-        _CustomSearchFolders.Remove(selectedItem);
-        _CustomSearchFolders.Insert(index - 1, selectedItem);
-
-        EnsureSearchFolderHasDummyEntry();
-    }
-
-    private void OnMoveDownEntry(object sender, RoutedEventArgs e)
-    {
-        SearchFolderItem selectedItem = (SearchFolderItem)SearchFoldersList.SelectedItem;
-        if (selectedItem == null)
-        {
-            return;
-        }
-
-        // Dummy entry stays last
-        if (selectedItem.Dummy)
-        {
-            return;
-        }
-
-        // No need to move down the last non-dummy entry
-        int index = _CustomSearchFolders.IndexOf(selectedItem);
-        if (index == _CustomSearchFolders.Count() - 2)
-        {
-            return;
-        }
-        _CustomSearchFolders.Remove(selectedItem);
-        _CustomSearchFolders.Insert(index + 1, selectedItem);
-
-        EnsureSearchFolderHasDummyEntry();
-    }
-
-    private void SearchFolder_PropertyChanged(object sender, PropertyChangedEventArgs e)
-    {
-        if (sender.GetType() == typeof(SearchFolderItem) && e.PropertyName == "Folder")
-        {
-            SearchFolderItem ChangedSearchFolder = (SearchFolderItem)sender;
-
-            ChangedSearchFolder.IsEditable = false;
-            ChangedSearchFolder.PropertyChanged -= SearchFolder_PropertyChanged;
-            ChangeSearchFolder(ChangedSearchFolder);
-        }
-    }
-
-    private void OnSearchFolderViewSelectedItemChanged(object sender, RoutedEventArgs e)
-    {
-        SearchFolderItem selectedItem = (SearchFolderItem)SearchFoldersList.SelectedItem;
-
-        foreach (var sfi in _CustomSearchFolders)
-        {
-            if (sfi != selectedItem)
-            {
-                sfi.IsEditable = false;
-            }
-        }
-    }
-
-    private void ChangeSearchFolder(SearchFolderItem Item)
-    {
-
-    }
-
-    private void SearchFolder_DragOver(object sender, System.Windows.DragEventArgs e)
-    {
-        if (e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop))
-        {
-            e.Effects = System.Windows.DragDropEffects.Copy;
-            var listbox = sender as System.Windows.Controls.ListBox;
-            listbox.Background = new SolidColorBrush(Color.FromRgb(155, 155, 155));
-        }
-        else
-        {
-            e.Effects = System.Windows.DragDropEffects.None;
+            tab.CustomSearchFolders = paths;
+            tab.WorkingDirectory = Folders.WorkingDirectory;
+            await MainWindow.RunWithLoadingScreenAsync(tab.InitializeViewAsync);
         }
     }
 
     private void SearchFoldersList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
-        var listbox = sender as System.Windows.Controls.ListBox;
-
-        SearchFolderItem selectedItem = (SearchFolderItem)listbox.SelectedItem;
-        if (selectedItem == null)
-        {
-            return;
-        }
-
-        selectedItem.IsEditable = true;
-        selectedItem.PropertyChanged += SearchFolder_PropertyChanged;
-
-        EnsureSearchFolderHasDummyEntry();
+        if (Folders.EditEntryCommand.CanExecute(null))
+            Folders.EditEntryCommand.Execute(null);
     }
 
-
-    private void SearchFolder_DragLeave(object sender, System.Windows.DragEventArgs e)
+    private void SearchFolder_DragOver(object sender, DragEventArgs e)
     {
-        var listbox = sender as System.Windows.Controls.ListBox;
-        listbox.Background = new SolidColorBrush(Color.FromRgb(226, 226, 226));
+        e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+        SearchFoldersList.Background = Brushes.LightGray;
     }
 
-    private void SearchFolder_Drop(object sender, System.Windows.DragEventArgs e)
+    private void SearchFolder_DragLeave(object sender, DragEventArgs e) => SearchFoldersList.Background = Brushes.Gainsboro;
+
+    private void SearchFolder_Drop(object sender, DragEventArgs e)
     {
-        if (e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop))
+        if (e.Data.GetData(DataFormats.FileDrop) is string[] paths)
         {
-            string[] folders = (string[])e.Data.GetData(System.Windows.DataFormats.FileDrop);
-
-            foreach (string FolderPath in folders)
-            {
-                if (Directory.Exists(FolderPath))
-                {
-                    if (_CustomSearchFolders.Last().Dummy)
-                    {
-                        _CustomSearchFolders.Last().Folder = FolderPath;
-                        _CustomSearchFolders.Last().Dummy = false;
-                    }
-                    else
-                    {
-                        _CustomSearchFolders.Add(new SearchFolderItem()
-                        {
-                            Folder = FolderPath,
-                            Dummy = false
-                        });
-                    }
-
-                    EnsureSearchFolderHasDummyEntry();
-                }
-            }
+            foreach (var path in paths.Where(Directory.Exists))
+                Folders.SearchFolders.Add(new SearchFolderItem { Folder = path });
         }
-
-        var listbox = sender as System.Windows.Controls.ListBox;
-        listbox.Background = new SolidColorBrush(Color.FromRgb(226, 226, 226));
+        SearchFoldersList.Background = Brushes.Gainsboro;
     }
-
 }

@@ -1,1476 +1,437 @@
-using System;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Dependencies.Properties;
 using System.IO;
-using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
-using System.ComponentModel;
 using System.Windows.Input;
-using System.Diagnostics;
-using System.Windows.Data;
-using Microsoft.Win32;
-
-using Mono.Cecil;
-using Dependencies.ClrPh;
+using System.Windows.Threading;
 
 namespace Dependencies;
 
-/// <summary>
-/// ImportContext : Describe an import module parsed from a PE.
-/// Only used during the dependency tree building phase
-/// </summary>
-public struct ImportContext
+[INotifyPropertyChanged]
+public sealed partial class ModuleTreeViewItem : TreeViewItem
 {
-    // Import "identifier"
-    public string ModuleName;
-
-    // Return how the module was found (NOT_FOUND otherwise)
-    public ModuleSearchStrategy ModuleLocation;
-
-    // If found, set the filepath and parsed PE, otherwise it's null
-    public string PeFilePath;
-    public PE PeProperties;
-
-    // Some imports are from api sets
-    public bool IsApiSet;
-    public string ApiSetModuleName;
-
-    // module flag attributes
-    public ModuleFlag Flags;
-}
-
-
-/// <summary>
-/// Dependency tree building behaviour.
-/// A full recursive dependency tree can be memory intensive, therefore the
-/// choice is left to the user to override the default behaviour.
-/// </summary>
-public class TreeBuildingBehaviour : IValueConverter
-{
-    public enum DependencyTreeBehaviour
+    // One snapshot per resolved file in this tree, even when several import names share a host.
+    private sealed class TreeWarnings
     {
-        ChildOnly,
-        RecursiveOnlyOnDirectImports,
-        Recursive,
+        private readonly Dictionary<PeSnapshot, List<ModuleTreeViewItem>> waiting = [];
+        private readonly HashSet<PeSnapshot> warned = [];
 
-    }
-
-    public static DependencyTreeBehaviour GetGlobalBehaviour()
-    {
-        return (DependencyTreeBehaviour)(new TreeBuildingBehaviour()).Convert(
-            Dependencies.Properties.Settings.Default.TreeBuildBehaviour,
-            null,// targetType
-            null,// parameter
-            null // System.Globalization.CultureInfo
-        );
-    }
-
-    #region TreeBuildingBehaviour.IValueConverter_contract
-    public object Convert(object value, Type targetType, object parameter, System.Globalization.CultureInfo culture)
-    {
-        string StrBehaviour = (string)value;
-
-        switch (StrBehaviour)
+        public void Register(ModuleTreeViewItem node)
         {
-            default:
-            case "ChildOnly":
-                return DependencyTreeBehaviour.ChildOnly;
-            case "RecursiveOnlyOnDirectImports":
-                return DependencyTreeBehaviour.RecursiveOnlyOnDirectImports;
-            case "Recursive":
-                return DependencyTreeBehaviour.Recursive;
-        }
-    }
+            if (node.Module.Data.Image is not { } image)
+                return;
 
-    public object ConvertBack(object value, Type targetType, object parameter, System.Globalization.CultureInfo culture)
-    {
-        DependencyTreeBehaviour Behaviour = (DependencyTreeBehaviour)value;
-
-        switch (Behaviour)
-        {
-            default:
-            case DependencyTreeBehaviour.ChildOnly:
-                return "ChildOnly";
-            case DependencyTreeBehaviour.RecursiveOnlyOnDirectImports:
-                return "RecursiveOnlyOnDirectImports";
-            case DependencyTreeBehaviour.Recursive:
-                return "Recursive";
-        }
-    }
-    #endregion TreeBuildingBehaviour.IValueConverter_contract
-}
-
-/// <summary>
-/// Dependency tree building behaviour.
-/// A full recursive dependency tree can be memory intensive, therefore the
-/// choice is left to the user to override the default behaviour.
-/// </summary>
-public class BinaryCacheOption : IValueConverter
-{
-    [TypeConverter(typeof(EnumToStringUsingDescription))]
-    public enum BinaryCacheOptionValue
-    {
-        [Description("No (faster, but locks dll until Dependencies is closed)")]
-        No = 0,
-
-        [Description("Yes (prevents file locking issues)")]
-        Yes = 1
-    }
-
-    public static BinaryCacheOptionValue GetGlobalBehaviour()
-    {
-        return (BinaryCacheOptionValue)(new BinaryCacheOption()).Convert(
-            Dependencies.Properties.Settings.Default.BinaryCacheOptionValue,
-            null,// targetType
-            null,// parameter
-            null // System.Globalization.CultureInfo
-        );
-    }
-
-    #region BinaryCacheOption.IValueConverter_contract
-    public object Convert(object value, Type targetType, object parameter, System.Globalization.CultureInfo culture)
-    {
-        bool StrOption = (bool)value;
-
-        switch (StrOption)
-        {
-            default:
-            case true:
-                return BinaryCacheOptionValue.Yes;
-            case false:
-                return BinaryCacheOptionValue.No;
-        }
-
-    }
-
-    public object ConvertBack(object value, Type targetType, object parameter, System.Globalization.CultureInfo culture)
-    {
-        BinaryCacheOptionValue Behaviour = (BinaryCacheOptionValue)(int)value;
-
-        switch (Behaviour)
-        {
-            default:
-            case BinaryCacheOptionValue.Yes:
-                return true;
-            case BinaryCacheOptionValue.No:
-                return false;
-        }
-    }
-    #endregion BinaryCacheOption.IValueConverter_contract
-}
-
-public class EnumToStringUsingDescription : TypeConverter
-{
-    public override bool CanConvertFrom(ITypeDescriptorContext context, Type sourceType)
-    {
-        return (sourceType.Equals(typeof(Enum)));
-    }
-
-    public override bool CanConvertTo(ITypeDescriptorContext context, Type destinationType)
-    {
-        return destinationType.Equals(typeof(string));
-    }
-
-    public override object ConvertFrom(ITypeDescriptorContext context, System.Globalization.CultureInfo culture, object value)
-    {
-        return base.ConvertFrom(context, culture, value);
-    }
-
-    public override object ConvertTo(ITypeDescriptorContext context, System.Globalization.CultureInfo culture, object value, Type destinationType)
-    {
-        if (!destinationType.Equals(typeof(string)))
-        {
-            throw new ArgumentException("Can only convert to string.", "destinationType");
-        }
-
-        if (!value.GetType().BaseType.Equals(typeof(Enum)))
-        {
-            throw new ArgumentException("Can only convert an instance of enum.", "value");
-        }
-
-        string name = value.ToString();
-        object[] attrs =
-            value.GetType().GetField(name).GetCustomAttributes(typeof(DescriptionAttribute), false);
-        return (attrs.Length > 0) ? ((DescriptionAttribute)attrs[0]).Description : name;
-    }
-}
-
-/// <summary>
-/// User context of every dependency tree node.
-/// </summary>
-public struct DependencyNodeContext
-{
-    public DependencyNodeContext(DependencyNodeContext other)
-    {
-        ModuleInfo = other.ModuleInfo;
-        IsDummy = other.IsDummy;
-    }
-
-    /// <summary>
-    /// We use a WeakReference to point towars a DisplayInfoModule
-    /// in order to reduce memory allocations.
-    /// </summary>
-    public WeakReference ModuleInfo;
-
-    /// <summary>
-    /// Depending on the dependency tree behaviour, we may have to
-    /// set up "dummy" nodes in order for the parent to display the ">" button.
-    /// Those dummy are usually destroyed when their parents is expandend and imports resolved.
-    /// </summary>
-    public bool IsDummy;
-}
-
-/// <summary>
-/// Deprendency Tree custom node. It's DataContext is a DependencyNodeContext struct
-/// </summary>
-public class ModuleTreeViewItem : TreeViewItem, INotifyPropertyChanged
-{
-    public event PropertyChangedEventHandler PropertyChanged;
-
-    public ModuleTreeViewItem()
-    {
-        _importsVerified = false;
-        _Parent = null;
-        Dependencies.Properties.Settings.Default.PropertyChanged += this.ModuleTreeViewItem_PropertyChanged;
-    }
-
-    public ModuleTreeViewItem(ModuleTreeViewItem Parent)
-    {
-        _importsVerified = false;
-        _Parent = Parent;
-        Dependencies.Properties.Settings.Default.PropertyChanged += this.ModuleTreeViewItem_PropertyChanged;
-    }
-
-    public ModuleTreeViewItem(ModuleTreeViewItem Other, ModuleTreeViewItem Parent)
-    {
-        _importsVerified = false;
-        _Parent = Parent;
-        this.DataContext = new DependencyNodeContext((DependencyNodeContext)Other.DataContext);
-        Dependencies.Properties.Settings.Default.PropertyChanged += this.ModuleTreeViewItem_PropertyChanged;
-    }
-
-    #region PropertyEventHandlers
-    public virtual void OnPropertyChanged(string propertyName)
-    {
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
-    }
-
-    private void ModuleTreeViewItem_PropertyChanged(object sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName == "FullPath")
-        {
-            this.Header = (object)GetTreeNodeHeaderName(Dependencies.Properties.Settings.Default.FullPath);
-        }
-    }
-    #endregion PropertyEventHandlers
-
-    #region Getters
-
-    public string GetTreeNodeHeaderName(bool FullPath)
-    {
-        return (((DependencyNodeContext)this.DataContext).ModuleInfo.Target as DisplayModuleInfo).ModuleName;
-    }
-
-    public string ModuleFilePath
-    {
-        get
-        {
-            return (((DependencyNodeContext)this.DataContext).ModuleInfo.Target as DisplayModuleInfo).Filepath;
-        }
-    }
-
-    public ModuleTreeViewItem ParentModule
-    {
-        get
-        {
-            return _Parent;
-        }
-    }
-
-
-    public ModuleFlag Flags
-    {
-        get
-        {
-            return ModuleInfo.Flags;
-        }
-    }
-
-    private bool _has_error;
-
-    public bool HasErrors
-    {
-        get
-        {
-            if (!_importsVerified)
+            if (warned.Contains(image))
             {
-                _has_error = VerifyModuleImports();
-                _importsVerified = true;
-
-                // Update tooltip only once some basic checks are done
-                this.ToolTip = ModuleInfo.Status;
+                node.HasChildErrors = true;
+                return;
             }
 
-            // propagate error for parent
-            if (_has_error)
+            if (!waiting.TryGetValue(image, out var nodes))
+                waiting.Add(image, nodes = []);
+            nodes.Add(node);
+        }
+
+        public void Report(PeSnapshot image)
+        {
+            if (!warned.Add(image))
+                return;
+
+            // Queue each file once, including when two DLLs depend on each other.
+            var pending = new Queue<PeSnapshot>();
+            pending.Enqueue(image);
+            while (pending.TryDequeue(out var current))
             {
-                ModuleTreeViewItem ParentModule = this.ParentModule;
-                if (ParentModule != null)
+                if (!waiting.Remove(current, out var nodes))
+                    continue;
+
+                foreach (var node in nodes)
                 {
-                    ParentModule.HasChildErrors = true;
+                    node.HasChildErrors = true;
+                    if (node.ParentModule?.Module.Data.Image is { } importer && warned.Add(importer))
+                        pending.Enqueue(importer);
                 }
             }
-
-            return _has_error;
-        }
-
-        set
-        {
-            if (value == _has_error) return;
-            _has_error = value;
-            OnPropertyChanged("HasErrors");
         }
     }
 
+    private readonly TreeWarnings warnings;
 
-    public string Tooltip
+    internal ModuleTreeViewItem(DisplayModuleInfo listEntry, ModuleTreeViewItem parent = null, ModuleData import = null)
     {
-        get
-        {
-            return ModuleInfo.Status;
-        }
+        ListEntry = listEntry;
+        ParentModule = parent;
+
+        Module = new DisplayModuleInfo(import ?? listEntry.Data);
+        Header = DataContext = Module;
+        warnings = parent?.warnings ?? new TreeWarnings();
+        warnings.Register(this);
+
+        // A missing export affects only the importer that requested it. Share the
+        // warning from that importer upwards, keeping this import's error local.
+        if ((Module.HasErrors || HasChildErrors) && parent?.Module.Data.Image is { } importer)
+            warnings.Report(importer);
     }
 
-    public bool HasChildErrors
+    public ModuleTreeViewItem ParentModule { get; }
+    public DisplayModuleInfo ListEntry { get; }
+    public DisplayModuleInfo Module { get; }
+    internal bool ChildrenLoaded { get; set; }
+
+    internal static ModuleTreeViewItem FindListEntry(IEnumerable<ModuleTreeViewItem> nodes, DisplayModuleInfo entry)
     {
-        get
+        // The list can already reflect an error from a branch that has not been expanded yet.
+        ModuleTreeViewItem fallback = null;
+        foreach (var node in nodes)
         {
-            return _has_child_errors;
-        }
-        set
-        {
-            if (value)
-            {
-                ModuleInfo.Flags |= ModuleFlag.ChildrenError;
-            }
-            else
-            {
-                ModuleInfo.Flags &= ~ModuleFlag.ChildrenError;
-            }
-
-            ToolTip = ModuleInfo.Status;
-            _has_child_errors = true;
-            OnPropertyChanged("HasChildErrors");
-
-            // propagate error for parent
-            ModuleTreeViewItem ParentModule = this.ParentModule;
-            if (ParentModule != null)
-            {
-                ParentModule.HasChildErrors = true;
-            }
-        }
-    }
-
-    public DisplayModuleInfo ModuleInfo
-    {
-        get
-        {
-            return (((DependencyNodeContext)this.DataContext).ModuleInfo.Target as DisplayModuleInfo);
-        }
-    }
-
-    /// <summary>
-    /// Same as one of parents, should not be expanded
-    /// </summary>
-    /// <returns>true, if same as one of parents</returns>
-    public bool IsRecursive()
-    {
-        var node = this;
-        while (node.ParentModule != null)
-        {
-            node = node.ParentModule;
-            if (node == this || node.ModuleFilePath == this.ModuleFilePath)
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private bool VerifyModuleImports()
-    {
-
-        // current module has issues
-        if ((Flags & (ModuleFlag.NotFound | ModuleFlag.MissingImports | ModuleFlag.ChildrenError)) != 0)
-        {
-            return true;
-        }
-
-        // no parent : it's probably the root item
-        ModuleTreeViewItem ParentModule = this.ParentModule;
-        if (ParentModule == null)
-        {
-            return false;
-        }
-
-        // Check we have any imports issues
-        foreach (PeImportDll DllImport in ParentModule.ModuleInfo.Imports)
-        {
-            if (DllImport.Name != ModuleInfo._Name)
+            if (node.ListEntry != entry)
                 continue;
-
-
-
-            List<Tuple<PeImport, bool>> resolvedImports = BinaryCache.LookupImports(DllImport, ModuleInfo.Filepath);
-            if (resolvedImports.Count == 0)
-            {
-                return true;
-            }
-
-            foreach (var Import in resolvedImports)
-            {
-                if (!Import.Item2)
-                {
-                    return true;
-                }
-            }
+            if (node.Module.HasErrors == entry.HasErrors)
+                return node;
+            fallback ??= node;
         }
-
-
-
-        return false;
+        return fallback;
     }
 
+    [ObservableProperty]
+    private bool hasChildErrors;
 
+    partial void OnHasChildErrorsChanged(bool value)
+    {
+        if (value)
+        {
+            Module.Flags |= ModuleFlag.ChildrenError;
+            ListEntry.Flags |= ModuleFlag.ChildrenError;
+        }
+    }
 
-    #endregion Getters
+    internal IEnumerable<PeSnapshot> Ancestors()
+    {
+        for (var node = ParentModule; node != null; node = node.ParentModule)
+            yield return node.Module.Data.Image;
+    }
 
-    private ModuleTreeViewItem _Parent;
-    private bool _importsVerified;
-    private bool _has_child_errors;
-
-
+    internal bool IsCycle => Ancestors().Contains(Module.Data.Image);
 }
 
-
-/// <summary>
-/// Dependemcy tree analysis window for a given PE.
-/// </summary>
-public partial class DependencyWindow : TabItem
+[INotifyPropertyChanged]
+public sealed partial class DependencyWindow : TabItem, IDisposable
 {
+    private static readonly Task<Dispatcher> AnalysisThread = StartAnalysisThread();
+    private readonly string filename;
+    private readonly Dictionary<ModuleListKey, DisplayModuleInfo> modules = new();
+    private CancellationTokenSource refresh;
+    private Dispatcher worker;
+    private DependencyAnalysis analysis;
+    private bool warnedAboutAppV;
 
-    PE Pe;
-    public string RootFolder;
-    public string WorkingDirectory;
-    string Filename;
-    PhSymbolProvider SymPrv;
-    SxsEntries SxsEntriesCache;
-    ApiSetSchema ApiSetmapCache;
-    ModulesCache ProcessedModulesCache;
-    DisplayModuleInfo _SelectedModule;
-    bool _DisplayWarning;
+    [ObservableProperty]
+    private string statusBarMessage;
 
-    public List<string> CustomSearchFolders;
+    public ItemCollection Modules => ModulesList.Items;
+    public string WorkingDirectory { get; set; }
+    public List<string> CustomSearchFolders { get; set; } = [];
 
-    #region PublicAPI
-    public DependencyWindow(string Filename, List<string> CustomSearchFolders = null)
+    // Serialize all tabs, expansion requests and module lookups on one background thread.
+    private static Task<Dispatcher> StartAnalysisThread()
+    {
+        var ready = new TaskCompletionSource<Dispatcher>(TaskCreationOptions.RunContinuationsAsynchronously);
+        new Thread(() =>
+        {
+            ready.SetResult(Dispatcher.CurrentDispatcher);
+            Dispatcher.Run();
+        })
+        { IsBackground = true, Name = "Dependency analysis" }.Start();
+        return ready.Task;
+    }
+
+    public DependencyWindow(string filename)
     {
         InitializeComponent();
+        ResizeElemGrid.DataContext = this;
+        this.filename = Path.GetFullPath(filename);
+        Header = new CustomHeaderViewModel(Path.GetFileName(filename));
+        WorkingDirectory = Path.GetDirectoryName(this.filename);
+    }
 
-        if (CustomSearchFolders != null)
+    public void Dispose() => CancelAnalysis();
+
+    private void CancelAnalysis()
+    {
+        refresh?.Cancel();
+        refresh?.Dispose();
+        refresh = null;
+    }
+
+    internal Task InitializeViewAsync()
+    {
+        CancelAnalysis();
+        refresh = new CancellationTokenSource();
+        analysis = null;
+        warnedAboutAppV = false;
+        modules.Clear();
+        Modules.Clear();
+        DllTreeView.Items.Clear();
+        UpdateLists(null);
+        return PopulateTreeAsync(null, Settings.Default.RecursiveAnalysisByDefault ? RecursiveDepth : 1);
+    }
+
+    private DisplayModuleInfo AddModule(ModuleData data)
+    {
+        var key = data.ListKey;
+        if (!modules.TryGetValue(key, out var module))
         {
-            this.CustomSearchFolders = CustomSearchFolders;
+            module = new DisplayModuleInfo(data);
+            modules.Add(key, module);
+            Modules.Add(module);
         }
         else
         {
-            this.CustomSearchFolders = new List<string>();
+            module.IncludeImport(data);
         }
-
-        this.Filename = Filename;
-        this.WorkingDirectory = Path.GetDirectoryName(this.Filename);
-        InitializeView();
+        return module;
     }
 
-    public void InitializeView()
+    private static int RecursiveDepth => Settings.Default.InfiniteDepth
+        ? DependencyTraversal.UnlimitedDepth : Math.Max(1, Settings.Default.TreeDepth);
+
+    private static bool CanAnalyze(ModuleTreeViewItem node) => node?.Module.Data.Image != null && !node.IsCycle;
+
+    [RelayCommand(CanExecute = nameof(CanAnalyze))]
+    private Task RecursiveAnalysisAsync(ModuleTreeViewItem node) =>
+        MainWindow.RunWithLoadingScreenAsync(() => PopulateTreeAsync(node, RecursiveDepth));
+
+    private async Task PopulateTreeAsync(ModuleTreeViewItem start, int depth)
     {
-        if (!NativeFile.Exists(this.Filename))
-        {
-            MessageBox.Show(
-                string.Format("{0:s} is not present on the disk", this.Filename),
-                "Invalid PE",
-                MessageBoxButton.OK
-            );
-
-            return;
-        }
-
-        this.Pe = (Application.Current as App).LoadBinary(this.Filename);
-        if (this.Pe == null || !this.Pe.LoadSuccessful)
-        {
-            MessageBox.Show(
-                string.Format("{0:s} is not a valid PE-COFF file", this.Filename),
-                "Invalid PE",
-                MessageBoxButton.OK
-            );
-
-            return;
-        }
-
-        this.SymPrv = new PhSymbolProvider();
-        this.RootFolder = Path.GetDirectoryName(this.Filename);
-        this.SxsEntriesCache = SxsManifest.GetSxsEntries(this.Pe);
-        this.ProcessedModulesCache = new ModulesCache();
-        this.ApiSetmapCache = Phlib.GetApiSetSchema();
-        this._SelectedModule = null;
-        this._DisplayWarning = false;
-
-        // TODO : Find a way to properly bind commands instead of using this hack
-        this.ModulesList.Items.Clear();
-        this.ModulesList.DoFindModuleInTreeCommand = DoFindModuleInTree;
-        this.ModulesList.ConfigureSearchOrderCommand = ConfigureSearchOrderCommand;
-
-        var RootFilename = Path.GetFileName(this.Filename);
-        ModuleFlag flag = (ModuleFlag)0;
-        if (SxsEntriesCache.HasError)
-        {
-            flag |= ModuleFlag.SXSManifestError;
-        }
-        var RootModule = new DisplayModuleInfo(RootFilename, this.Pe, ModuleSearchStrategy.ROOT, flag);
-        this.ProcessedModulesCache.Add(new ModuleCacheKey(RootFilename, this.Filename), RootModule);
-        this.ModulesList.AddModule(RootModule);
-
-        ModuleTreeViewItem treeNode = new ModuleTreeViewItem();
-        DependencyNodeContext childTreeInfoContext = new DependencyNodeContext()
-        {
-            ModuleInfo = new WeakReference(RootModule),
-            IsDummy = false
-        };
-
-        treeNode.DataContext = childTreeInfoContext;
-        treeNode.Header = treeNode.GetTreeNodeHeaderName(Dependencies.Properties.Settings.Default.FullPath);
-        treeNode.IsExpanded = true;
-
-        this.DllTreeView.Items.Clear();
-        this.DllTreeView.Items.Add(treeNode);
-
-        // Recursively construct tree of dll imports
-        ConstructDependencyTree(treeNode, this.Pe);
-    }
-    #endregion PublicAPI
-
-
-
-    #region TreeConstruction
-
-    private ImportContext ResolveImport(PeImportDll DllImport)
-    {
-        ImportContext ImportModule = new ImportContext();
-
-        ImportModule.PeFilePath = null;
-        ImportModule.PeProperties = null;
-        ImportModule.ModuleName = DllImport.Name;
-        ImportModule.ApiSetModuleName = null;
-        ImportModule.Flags = 0;
-        if (DllImport.IsDelayLoad())
-        {
-            ImportModule.Flags |= ModuleFlag.DelayLoad;
-        }
-
-        Tuple<ModuleSearchStrategy, PE> ResolvedModule = BinaryCache.ResolveModule(
-                this.Pe,
-                DllImport.Name,
-                this.SxsEntriesCache,
-                this.CustomSearchFolders,
-                this.WorkingDirectory
-            );
-
-        ImportModule.ModuleLocation = ResolvedModule.Item1;
-        if (ImportModule.ModuleLocation != ModuleSearchStrategy.NOT_FOUND)
-        {
-            ImportModule.PeProperties = ResolvedModule.Item2;
-
-            if (ResolvedModule.Item2 != null)
-            {
-                ImportModule.PeFilePath = ResolvedModule.Item2.Filepath;
-                foreach (var Import in BinaryCache.LookupImports(DllImport, ImportModule.PeFilePath))
-                {
-                    if (!Import.Item2)
-                    {
-                        ImportModule.Flags |= ModuleFlag.MissingImports;
-                        break;
-                    }
-
-                }
-            }
-        }
-        else
-        {
-            ImportModule.Flags |= ModuleFlag.NotFound;
-        }
-
-        // special case for apiset schema
-        ImportModule.IsApiSet = (ImportModule.ModuleLocation == ModuleSearchStrategy.ApiSetSchema);
-        if (ImportModule.IsApiSet)
-        {
-            ImportModule.Flags |= ModuleFlag.ApiSet;
-            ImportModule.ApiSetModuleName = BinaryCache.LookupApiSetLibrary(DllImport.Name);
-
-            if (DllImport.Name.StartsWith("ext-"))
-            {
-                ImportModule.Flags |= ModuleFlag.ApiSetExt;
-            }
-        }
-
-        return ImportModule;
-    }
-
-    private void TriggerWarningOnAppvIsvImports(string DllImportName)
-    {
-        if (string.Compare(DllImportName, "AppvIsvSubsystems32.dll", StringComparison.OrdinalIgnoreCase) == 0 ||
-                string.Compare(DllImportName, "AppvIsvSubsystems64.dll", StringComparison.OrdinalIgnoreCase) == 0)
-        {
-            if (!this._DisplayWarning)
-            {
-                MessageBoxResult result = MessageBox.Show(
-                "This binary use the App-V containerization technology which fiddle with search directories and PATH env in ways Dependencies can't handle.\n\nFollowing results are probably not quite exact.",
-                "App-V ISV disclaimer"
-                );
-
-                this._DisplayWarning = true; // prevent the same warning window to popup several times
-            }
-
-        }
-    }
-
-    private void ProcessAppInitDlls(Dictionary<string, ImportContext> NewTreeContexts, PE AnalyzedPe, ImportContext ImportModule)
-    {
-        List<PeImportDll> PeImports = AnalyzedPe.GetImports();
-
-        // only user32 triggers appinit dlls
-        string User32Filepath = Path.Combine(FindPe.GetSystemPath(this.Pe), "user32.dll");
-        if (ImportModule.PeFilePath != User32Filepath)
-        {
-            return;
-        }
-
-        string AppInitRegistryKey =
-            (this.Pe.IsArm32Dll()) ?
-            "SOFTWARE\\WowAA32Node\\Microsoft\\Windows NT\\CurrentVersion\\Windows" :
-            (this.Pe.IsWow64Dll()) ?
-            "SOFTWARE\\Wow6432Node\\Microsoft\\Windows NT\\CurrentVersion\\Windows" :
-            "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Windows";
-
-        // Opening registry values
-        RegistryKey localKey = RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, RegistryView.Registry64);
-        localKey = localKey.OpenSubKey(AppInitRegistryKey);
-        int LoadAppInitDlls = (int)localKey.GetValue("LoadAppInit_DLLs", 0);
-        string AppInitDlls = (string)localKey.GetValue("AppInit_DLLs", "");
-        if (LoadAppInitDlls == 0 || string.IsNullOrEmpty(AppInitDlls))
-        {
-            return;
-        }
-
-        // Extremely crude parser. TODO : Add support for quotes wrapped paths with spaces
-        foreach (var AppInitDll in AppInitDlls.Split(' '))
-        {
-            Debug.WriteLine("AppInit loading " + AppInitDll);
-
-            // Do not process twice the same imported module
-            if (null != PeImports.Find(module => module.Name == AppInitDll))
-            {
-                continue;
-            }
-
-            if (NewTreeContexts.ContainsKey(AppInitDll))
-            {
-                continue;
-            }
-
-            ImportContext AppInitImportModule = new ImportContext();
-            AppInitImportModule.PeFilePath = null;
-            AppInitImportModule.PeProperties = null;
-            AppInitImportModule.ModuleName = AppInitDll;
-            AppInitImportModule.ApiSetModuleName = null;
-            AppInitImportModule.Flags = 0;
-            AppInitImportModule.ModuleLocation = ModuleSearchStrategy.AppInitDLL;
-
-
-
-            Tuple<ModuleSearchStrategy, PE> ResolvedAppInitModule = BinaryCache.ResolveModule(
-                this.Pe,
-                AppInitDll,
-                this.SxsEntriesCache,
-                this.CustomSearchFolders,
-                this.WorkingDirectory
-            );
-            if (ResolvedAppInitModule.Item1 != ModuleSearchStrategy.NOT_FOUND)
-            {
-                AppInitImportModule.PeProperties = ResolvedAppInitModule.Item2;
-                AppInitImportModule.PeFilePath = ResolvedAppInitModule.Item2.Filepath;
-            }
-            else
-            {
-                AppInitImportModule.Flags |= ModuleFlag.NotFound;
-            }
-
-            NewTreeContexts.Add(AppInitDll, AppInitImportModule);
-        }
-    }
-
-    private void ProcessClrImports(Dictionary<string, ImportContext> NewTreeContexts, PE AnalyzedPe)
-    {
-
-        List<PeImportDll> PeImports = AnalyzedPe.GetImports();
-
-        var resolver = new DefaultAssemblyResolver();
-        resolver.AddSearchDirectory(RootFolder);
-
-        // Parse it via cecil
-        AssemblyDefinition PeAssembly = null;
+        var token = refresh.Token;
+        var path = start?.Module.Filepath ?? filename;
+        StatusBarMessage = $"Analyzing {path}";
         try
         {
-            PeAssembly = AssemblyDefinition.ReadAssembly(AnalyzedPe.Filepath);
-        }
-        catch (BadImageFormatException)
-        {
-            MessageBoxResult result = MessageBox.Show(
-                    string.Format("Cecil could not correctly parse {0:s}, which can happens on .NET Core executables. CLR imports will be not shown", AnalyzedPe.Filepath),
-                    "CLR parsing fail"
-            );
-
-            return;
-        }
-
-        foreach (var module in PeAssembly.Modules)
-        {
-            // Process CLR referenced assemblies
-            foreach (var assembly in module.AssemblyReferences)
+            if (start == null)
             {
-                AssemblyDefinition definition;
-                try
+                var folders = CustomSearchFolders.ToArray();
+                var directory = WorkingDirectory;
+                worker = await AnalysisThread;
+                var opened = await worker.InvokeAsync(() => DependencyAnalysis.Open(filename, folders, directory),
+                    DispatcherPriority.Normal, token);
+                token.ThrowIfCancellationRequested();
+                if (opened == null)
                 {
-                    definition = resolver.Resolve(assembly);
-                }
-                catch (AssemblyResolutionException)
-                {
-                    ImportContext AppInitImportModule = new ImportContext();
-                    AppInitImportModule.PeFilePath = null;
-                    AppInitImportModule.PeProperties = null;
-                    AppInitImportModule.ModuleName = Path.GetFileName(assembly.Name);
-                    AppInitImportModule.ApiSetModuleName = null;
-                    AppInitImportModule.Flags = ModuleFlag.ClrReference;
-                    AppInitImportModule.ModuleLocation = ModuleSearchStrategy.ClrAssembly;
-                    AppInitImportModule.Flags |= ModuleFlag.NotFound;
-
-                    if (!NewTreeContexts.ContainsKey(AppInitImportModule.ModuleName))
-                    {
-                        NewTreeContexts.Add(AppInitImportModule.ModuleName, AppInitImportModule);
-                    }
-
-                    continue;
+                    StatusBarMessage = File.Exists(filename)
+                        ? $"{filename} is not a valid PE-COFF file." : $"{filename} is not present on disk.";
+                    MessageBox.Show(StatusBarMessage, "Invalid PE");
+                    return;
                 }
 
-                foreach (var AssemblyModule in definition.Modules)
-                {
-                    Debug.WriteLine("Referenced Assembling loading " + AssemblyModule.Name + " : " + AssemblyModule.FileName);
-
-                    // Do not process twice the same imported module
-                    if (null != PeImports.Find(mod => mod.Name == Path.GetFileName(AssemblyModule.FileName)))
-                    {
-                        continue;
-                    }
-
-                    ImportContext AppInitImportModule = new ImportContext();
-                    AppInitImportModule.PeFilePath = null;
-                    AppInitImportModule.PeProperties = null;
-                    AppInitImportModule.ModuleName = Path.GetFileName(AssemblyModule.FileName);
-                    AppInitImportModule.ApiSetModuleName = null;
-                    AppInitImportModule.Flags = ModuleFlag.ClrReference;
-                    AppInitImportModule.ModuleLocation = ModuleSearchStrategy.ClrAssembly;
-
-                    Tuple<ModuleSearchStrategy, PE> ResolvedAppInitModule = BinaryCache.ResolveModule(
-                        this.Pe,
-                        AssemblyModule.FileName,
-                        this.WorkingDirectory
-                    );
-                    if (ResolvedAppInitModule.Item1 != ModuleSearchStrategy.NOT_FOUND)
-                    {
-                        AppInitImportModule.PeProperties = ResolvedAppInitModule.Item2;
-                        AppInitImportModule.PeFilePath = ResolvedAppInitModule.Item2.Filepath;
-                    }
-                    else
-                    {
-                        AppInitImportModule.Flags |= ModuleFlag.NotFound;
-                    }
-
-                    if (!NewTreeContexts.ContainsKey(AppInitImportModule.ModuleName))
-                    {
-                        NewTreeContexts.Add(AppInitImportModule.ModuleName, AppInitImportModule);
-                    }
-                }
-
+                analysis = opened;
+                start = new ModuleTreeViewItem(AddModule(opened.Root)) { IsExpanded = true };
+                DllTreeView.Items.Add(start);
             }
 
-            // Process unmanaged dlls for native calls
-            foreach (var UnmanagedModule in module.ModuleReferences)
+            var image = start.Module.Data.Image;
+            var nodes = new Dictionary<PeSnapshot, ModuleTreeViewItem> { [image] = start };
+            var results = analysis.Analyze(image, depth, start.Ancestors().ToArray(), token);
+            var error = await RunAnalysisAsync(results,
+                result => Dispatcher.InvokeAsync(() => PopulateChildren(nodes, result), DispatcherPriority.Background, token).Task,
+                token);
+
+            if (!token.IsCancellationRequested)
+                SetAnalysisStatus(path, error);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // A refresh superseded this request.
+        }
+        catch (Exception ex)
+        {
+            if (!token.IsCancellationRequested)
+                SetAnalysisStatus(path, ex.Message);
+        }
+    }
+
+    private void SetAnalysisStatus(string path, string error) =>
+        StatusBarMessage = error == null ? $"Loaded {path}." : $"Incomplete analysis of {path}. {error}";
+
+    internal static async Task<string> RunAnalysisAsync(IEnumerable<DependencyResult> results,
+        Func<DependencyResult, Task> display, CancellationToken token)
+    {
+        // Yield between modules so the dispatcher can keep the loading screen animated.
+        var worker = await AnalysisThread;
+        using var walk = results.GetEnumerator();
+        string error = null;
+        while (await worker.InvokeAsync(walk.MoveNext, DispatcherPriority.Normal, token))
+        {
+            error ??= walk.Current.Error;
+            await display(walk.Current);
+        }
+        return error;
+    }
+
+    private void PopulateChildren(Dictionary<PeSnapshot, ModuleTreeViewItem> nodes, DependencyResult result)
+    {
+        var parent = nodes[result.Image];
+        PopulateChildren(parent, result);
+
+        // Match the worker's first occurrence of each image without rebuilding open branches.
+        foreach (ModuleTreeViewItem child in parent.Items)
+        {
+            if (child.Module.Data.Image is { } image)
+                nodes.TryAdd(image, child);
+        }
+    }
+
+    private void PopulateChildren(ModuleTreeViewItem parent, DependencyResult result)
+    {
+        if (parent.ChildrenLoaded)
+            return;
+
+        var imports = result.Imports;
+        if (!warnedAboutAppV && imports.Any(module =>
+            module.Name.Equals("AppvIsvSubsystems32.dll", StringComparison.OrdinalIgnoreCase) ||
+            module.Name.Equals("AppvIsvSubsystems64.dll", StringComparison.OrdinalIgnoreCase)))
+        {
+            warnedAboutAppV = true;
+            MessageBox.Show("This binary uses App-V. Its virtual search directories and PATH can affect the results.",
+                "App-V ISV disclaimer");
+        }
+
+        parent.Expanded -= ExpandOnDemand;
+        parent.Items.Clear();
+        parent.Module.Dependencies = parent.ListEntry.Dependencies = result;
+        foreach (var data in imports)
+        {
+            var node = new ModuleTreeViewItem(AddModule(data), parent, data);
+            parent.Items.Add(node);
+            if ((data.Imports.Count > 0 || data.IsClr) && !node.IsCycle)
             {
-                // some clr dll have a reference to an "empty" dll
-                if (UnmanagedModule.Name.Length == 0)
-                {
-                    continue;
-                }
-
-                Debug.WriteLine("Referenced module loading " + UnmanagedModule.Name);
-
-                // Do not process twice the same imported module
-                if (null != PeImports.Find(m => m.Name == UnmanagedModule.Name))
-                {
-                    continue;
-                }
-
-
-
-                ImportContext AppInitImportModule = new ImportContext();
-                AppInitImportModule.PeFilePath = null;
-                AppInitImportModule.PeProperties = null;
-                AppInitImportModule.ModuleName = UnmanagedModule.Name;
-                AppInitImportModule.ApiSetModuleName = null;
-                AppInitImportModule.Flags = ModuleFlag.ClrReference;
-                AppInitImportModule.ModuleLocation = ModuleSearchStrategy.ClrAssembly;
-
-                Tuple<ModuleSearchStrategy, PE> ResolvedAppInitModule = BinaryCache.ResolveModule(
-                    this.Pe,
-                    UnmanagedModule.Name,
-                    this.SxsEntriesCache,
-                    this.CustomSearchFolders,
-                    this.WorkingDirectory
-                );
-                if (ResolvedAppInitModule.Item1 != ModuleSearchStrategy.NOT_FOUND)
-                {
-                    AppInitImportModule.PeProperties = ResolvedAppInitModule.Item2;
-                    AppInitImportModule.PeFilePath = ResolvedAppInitModule.Item2.Filepath;
-                }
-
-                if (!NewTreeContexts.ContainsKey(AppInitImportModule.ModuleName))
-                {
-                    NewTreeContexts.Add(AppInitImportModule.ModuleName, AppInitImportModule);
-                }
+                // Keep unvisited and repeated branches available for manual expansion.
+                node.Items.Add(new TreeViewItem { IsEnabled = false });
+                node.Expanded += ExpandOnDemand;
             }
         }
+        ModulesList.RefreshFilter();
+        parent.ChildrenLoaded = true;
     }
 
-    /// <summary>
-    /// Background processing of a single PE file.
-    /// It can be lengthy since there are disk access (and misses).
-    /// </summary>
-    /// <param name="NewTreeContexts"> This variable is passed as reference to be updated since this function is run in a separate thread. </param>
-    /// <param name="newPe"> Current PE file analyzed </param>
-    private void ProcessPe(Dictionary<string, ImportContext> NewTreeContexts, PE newPe)
+    // A single lookup never calls back into WPF. Wait for it before accepting more input.
+    private DependencyResult GetDependencies(PeSnapshot image) =>
+        worker.Invoke(() => analysis.GetDependencies(image));
+
+    private void ExpandOnDemand(object sender, RoutedEventArgs e)
     {
-        List<PeImportDll> PeImports = newPe.GetImports();
-
-        foreach (PeImportDll DllImport in PeImports)
-        {
-            // Ignore already processed imports
-            if (NewTreeContexts.ContainsKey(DllImport.Name))
-            {
-                continue;
-            }
-
-            // Find Dll in "paths"
-            ImportContext ImportModule = ResolveImport(DllImport);
-
-            // add warning for appv isv applications
-            TriggerWarningOnAppvIsvImports(DllImport.Name);
-
-            NewTreeContexts.Add(DllImport.Name, ImportModule);
-
-            // AppInitDlls are triggered by user32.dll, so if the binary does not import user32.dll they are not loaded.
-            ProcessAppInitDlls(NewTreeContexts, newPe, ImportModule);
-
-        }
-
-        // This should happen only if this is validated to be a C# assembly
-        if (newPe.IsClrDll())
-        {
-            // We use Mono.Cecil to enumerate its references
-            ProcessClrImports(NewTreeContexts, newPe);
-        }
-    }
-
-    private class BacklogImport : Tuple<ModuleTreeViewItem, string>
-    {
-        public BacklogImport(ModuleTreeViewItem Node, string Filepath)
-        : base(Node, Filepath)
-        {
-        }
-    }
-
-    private void ConstructDependencyTree(ModuleTreeViewItem RootNode, string FilePath, int RecursionLevel = 0)
-    {
-        if (RootNode.IsRecursive())
-        {
-            return;
-        }
-
-        PE CurrentPE = (Application.Current as App).LoadBinary(FilePath);
-
-        if (null == CurrentPE)
-        {
-            return;
-        }
-
-        ConstructDependencyTree(RootNode, CurrentPE, RecursionLevel);
-    }
-
-    private void ConstructDependencyTree(ModuleTreeViewItem RootNode, PE CurrentPE, int RecursionLevel = 0)
-    {
-        // "Closured" variables (it 's a scope hack really).
-        Dictionary<string, ImportContext> NewTreeContexts = new Dictionary<string, ImportContext>();
-
-        BackgroundWorker bw = new BackgroundWorker();
-        bw.WorkerReportsProgress = true; // useless here for now
-
-        (Application.Current as App).StatusBarMessage = "Analyzing PE File " + CurrentPE.Filepath;
-
-        bw.DoWork += (sender, e) =>
-        {
-
-            ProcessPe(NewTreeContexts, CurrentPE);
-        };
-
-
-        bw.RunWorkerCompleted += (sender, e) =>
-        {
-            TreeBuildingBehaviour.DependencyTreeBehaviour SettingTreeBehaviour = Dependencies.TreeBuildingBehaviour.GetGlobalBehaviour();
-            List<ModuleTreeViewItem> PeWithDummyEntries = new List<ModuleTreeViewItem>();
-            List<BacklogImport> PEProcessingBacklog = new List<BacklogImport>();
-
-            // Important !
-            //
-            // This handler is executed in the STA (Single Thread Application)
-            // which is authorized to manipulate UI elements. The BackgroundWorker is not.
-            //
-
-            foreach (ImportContext NewTreeContext in NewTreeContexts.Values)
-            {
-                ModuleTreeViewItem childTreeNode = new ModuleTreeViewItem(RootNode);
-                DependencyNodeContext childTreeNodeContext = new DependencyNodeContext();
-                childTreeNodeContext.IsDummy = false;
-
-                string ModuleName = NewTreeContext.ModuleName;
-                string ModuleFilePath = NewTreeContext.PeFilePath;
-                ModuleCacheKey ModuleKey = new ModuleCacheKey(NewTreeContext);
-
-                // Newly seen modules
-                if (!this.ProcessedModulesCache.TryGetValue(ModuleKey, out var module))
-                {
-                    // Missing module "found"
-                    if ((NewTreeContext.PeFilePath == null) || !NativeFile.Exists(NewTreeContext.PeFilePath))
-                    {
-                        if (NewTreeContext.IsApiSet)
-                        {
-                            module = new ApiSetNotFoundModuleInfo(ModuleName, NewTreeContext.ApiSetModuleName);
-                        }
-                        else
-                        {
-                            module = new NotFoundModuleInfo(ModuleName);
-                        }
-                    }
-                    else
-                    {
-                        if (NewTreeContext.IsApiSet)
-                        {
-                            var ApiSetContractModule = new DisplayModuleInfo(NewTreeContext.ApiSetModuleName, NewTreeContext.PeProperties, NewTreeContext.ModuleLocation, NewTreeContext.Flags);
-                            module = new ApiSetModuleInfo(NewTreeContext.ModuleName, ref ApiSetContractModule);
-
-                            if (SettingTreeBehaviour == TreeBuildingBehaviour.DependencyTreeBehaviour.Recursive)
-                            {
-                                PEProcessingBacklog.Add(new BacklogImport(childTreeNode, ApiSetContractModule.ModuleName));
-                            }
-                        }
-                        else
-                        {
-                            module = new DisplayModuleInfo(NewTreeContext.ModuleName, NewTreeContext.PeProperties, NewTreeContext.ModuleLocation, NewTreeContext.Flags);
-
-                            switch (SettingTreeBehaviour)
-                            {
-                                case TreeBuildingBehaviour.DependencyTreeBehaviour.RecursiveOnlyOnDirectImports:
-                                    if ((NewTreeContext.Flags & ModuleFlag.DelayLoad) == 0)
-                                    {
-                                        PEProcessingBacklog.Add(new BacklogImport(childTreeNode, module.ModuleName));
-                                    }
-                                    break;
-
-                                case TreeBuildingBehaviour.DependencyTreeBehaviour.Recursive:
-                                    PEProcessingBacklog.Add(new BacklogImport(childTreeNode, module.ModuleName));
-                                    break;
-                            }
-                        }
-                    }
-
-                    // add it to the module list
-                    this.ProcessedModulesCache[ModuleKey] = module;
-                    this.ModulesList.AddModule(module);
-                }
-
-                childTreeNodeContext.ModuleInfo = new WeakReference(module);
-                childTreeNode.DataContext = childTreeNodeContext;
-                childTreeNode.Header = childTreeNode.GetTreeNodeHeaderName(Dependencies.Properties.Settings.Default.FullPath);
-
-                // Since we uniquely process PE, for thoses who have already been "seen",
-                // we set a dummy entry in order to set the "[+]" icon next to the node.
-                // The dll dependencies are actually resolved on user double-click action
-                // We can't do the resolution in the same time as the tree construction since
-                // it's asynchronous (we would have to wait for all the background to finish and
-                // use another Async worker to resolve).
-
-                // Some dot net dlls give 0 for GetImports() but they will always have imports
-                // that can be detected using the special CLR dll processing we do.
-                if (!childTreeNode.IsRecursive() && (NewTreeContext.PeProperties != null) &&
-                (NewTreeContext.PeProperties.GetImports().Count > 0 || NewTreeContext.PeProperties.IsClrDll()))
-                {
-                    ModuleTreeViewItem DummyEntry = new ModuleTreeViewItem();
-                    DependencyNodeContext DummyContext = new DependencyNodeContext()
-                    {
-                        ModuleInfo = new WeakReference(new NotFoundModuleInfo("Dummy")),
-                        IsDummy = true
-                    };
-
-                    DummyEntry.DataContext = DummyContext;
-                    DummyEntry.Header = "@Dummy : if you see this header, it's a bug.";
-                    DummyEntry.IsExpanded = false;
-
-                    childTreeNode.Items.Add(DummyEntry);
-                    childTreeNode.Expanded += ResolveDummyEntries;
-                }
-
-                // Add to tree view
-                RootNode.Items.Add(childTreeNode);
-            }
-
-
-            // Process next batch of dll imports only if :
-            //  1. Recursive tree building has been activated
-            //  2. Recursion is not hitting the max depth level
-            bool doProcessNextLevel = (SettingTreeBehaviour != TreeBuildingBehaviour.DependencyTreeBehaviour.ChildOnly) &&
-                                      (RecursionLevel < Dependencies.Properties.Settings.Default.TreeDepth);
-
-            if (doProcessNextLevel)
-            {
-                foreach (var ImportNode in PEProcessingBacklog)
-                {
-                    ConstructDependencyTree(ImportNode.Item1, ImportNode.Item2, RecursionLevel + 1); // warning : recursive call
-                }
-            }
-
-
-            (Application.Current as App).StatusBarMessage = CurrentPE.Filepath + " Loaded successfully.";
-        };
-
-        bw.RunWorkerAsync();
-    }
-
-    /// <summary>
-    /// Resolve imports when the user expand the node.
-    /// </summary>
-    private void ResolveDummyEntries(object sender, RoutedEventArgs e)
-    {
-        ModuleTreeViewItem NeedDummyPeNode = e.OriginalSource as ModuleTreeViewItem;
-
-        if (NeedDummyPeNode.Items.Count == 0)
-        {
-            return;
-        }
-        ModuleTreeViewItem MaybeDummyNode = (ModuleTreeViewItem)NeedDummyPeNode.Items[0];
-        DependencyNodeContext Context = (DependencyNodeContext)MaybeDummyNode.DataContext;
-
-        //TODO: Improve resolution predicate
-        if (!Context.IsDummy)
-        {
-            return;
-        }
-
-        NeedDummyPeNode.Items.Clear();
-        string Filepath = NeedDummyPeNode.ModuleFilePath;
-
-        ConstructDependencyTree(NeedDummyPeNode, Filepath);
-    }
-
-    #endregion TreeConstruction
-
-    #region Commands
-
-    private void OnModuleViewSelectedItemChanged(object sender, RoutedEventArgs e)
-    {
-        DisplayModuleInfo SelectedModule = (sender as DependencyModuleList).SelectedItem as DisplayModuleInfo;
-
-        // Selected Pe has not been found on disk
-        if (SelectedModule == null)
+        if (sender is not ModuleTreeViewItem node || node != e.OriginalSource)
             return;
 
-        // Display module as root (since we can't know which parent it's attached to)
-        UpdateImportExportLists(SelectedModule, null);
+        try
+        {
+            var result = GetDependencies(node.Module.Data.Image);
+            PopulateChildren(node, result);
+            SetAnalysisStatus(node.Module.Filepath, result.Error);
+        }
+        catch (Exception ex)
+        {
+            SetAnalysisStatus(node.Module.Filepath, ex.Message);
+        }
+    }
+
+    private void OnModuleViewSelectedItemChanged(object sender, MouseButtonEventArgs e)
+    {
+        if (ModulesList.SelectedItem is DisplayModuleInfo selected)
+            UpdateLists(selected);
     }
 
     private void OnTreeViewSelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
     {
-        if (this.DllTreeView.SelectedItem == null)
+        if (e.NewValue is not ModuleTreeViewItem node)
         {
-            UpdateImportExportLists(null, null);
+            UpdateLists(null);
             return;
         }
 
-        DependencyNodeContext childTreeContext = ((DependencyNodeContext)(this.DllTreeView.SelectedItem as ModuleTreeViewItem).DataContext);
-        DisplayModuleInfo SelectedModule = childTreeContext.ModuleInfo.Target as DisplayModuleInfo;
-        if (SelectedModule == null)
+        UpdateLists(node.Module, node.ParentModule?.Module);
+    }
+
+    private void UpdateLists(DisplayModuleInfo selected, DisplayModuleInfo parent = null)
+    {
+        ImportList.Items.Clear();
+        if (selected == null)
         {
+            ExportList.Items.Clear();
             return;
         }
 
-        // Selected Pe has not been found on disk : unvalidate current module
-        SelectedModule.HasErrors = !NativeFile.Exists(SelectedModule.Filepath);
-        if (SelectedModule.HasErrors)
+        ExportList.SetExports(selected.Data.Exports);
+        if (parent != null)
+            ImportList.SetImports(selected.Data, parent.Dependencies);
+        else if (selected.Data.Imports.Count > 0)
+            ShowImports(selected);
+    }
+
+    private void ShowImports(DisplayModuleInfo selected)
+    {
+        if (selected.Dependencies == null)
         {
-            // TODO : do a proper refresh instead of asking the user to do it
-            System.Windows.MessageBox.Show(string.Format("We could not find {0:s} file on the disk anymore, please fix this problem and refresh the window via F5", SelectedModule.Filepath));
+            selected.Dependencies = GetDependencies(selected.Data.Image);
+            foreach (var module in selected.Dependencies.ListedNativeImports)
+                AddModule(module);
+            ModulesList.RefreshFilter();
         }
+        ImportList.SetRootImports(selected.Dependencies);
+    }
 
-        // Root Item : no parent
-        ModuleTreeViewItem TreeRootItem = this.DllTreeView.Items[0] as ModuleTreeViewItem;
-        ModuleTreeViewItem SelectedItem = this.DllTreeView.SelectedItem as ModuleTreeViewItem;
-        if (SelectedItem == TreeRootItem)
+    [RelayCommand]
+    private void ExpandAllNodes() => SetExpanded(true);
+
+    [RelayCommand]
+    private void CollapseAllNodes() => SetExpanded(false);
+
+    private void SetExpanded(bool expanded)
+    {
+        // Expanding a node populates its children synchronously. Only expand the original nodes.
+        foreach (var node in EnumerateNodes().ToArray())
+            node.IsExpanded = expanded;
+    }
+
+    private IEnumerable<ModuleTreeViewItem> EnumerateNodes()
+    {
+        var pending = new Queue<ModuleTreeViewItem>(DllTreeView.Items.OfType<ModuleTreeViewItem>());
+        while (pending.Count > 0)
         {
-            // Selected Pe has not been found on disk : unvalidate current module
-            if (SelectedModule.HasErrors)
-            {
-                UpdateImportExportLists(null, null);
-            }
-            else
-            {
-                SelectedModule.HasErrors = false;
-                UpdateImportExportLists(SelectedModule, null);
-            }
+            var node = pending.Dequeue();
+            yield return node;
+            foreach (var child in node.Items.OfType<ModuleTreeViewItem>())
+                pending.Enqueue(child);
+        }
+    }
 
+    [RelayCommand]
+    private void FindModuleInTree(DisplayModuleInfo module)
+    {
+        var node = ModuleTreeViewItem.FindListEntry(EnumerateNodes(), module);
+        if (node == null)
             return;
-        }
 
-        // Tree Item
-        DisplayModuleInfo parentModule = SelectedItem.ParentModule.ModuleInfo;
-        UpdateImportExportLists(SelectedModule, parentModule);
+        for (var parent = node.ParentModule; parent != null; parent = parent.ParentModule)
+            parent.IsExpanded = true;
 
+        node.IsSelected = true;
+        node.BringIntoView();
+        node.Focus();
     }
 
-    private void UpdateImportExportLists(DisplayModuleInfo SelectedModule, DisplayModuleInfo Parent)
+    [RelayCommand]
+    private void FindModuleInList(DisplayModuleInfo module)
     {
-        if (SelectedModule == null)
-        {
-            this.ImportList.Items.Clear();
-            this.ExportList.Items.Clear();
-        }
-        else
-        {
-            if (Parent == null) // root module
-            {
-                this.ImportList.SetRootImports(SelectedModule.Imports, SymPrv, this);
-            }
-            else
-            {
-                // Imports from the same dll are not necessarly sequential (see: HDDGuru\RawCopy.exe)
-                var machingImports = Parent.Imports.FindAll(imp => imp.Name == SelectedModule._Name);
-                this.ImportList.SetImports(SelectedModule.Filepath, SelectedModule.Exports, machingImports, SymPrv, this);
-            }
-            this.ImportList.ResetAutoSortProperty();
-
-            this.ExportList.SetExports(SelectedModule.Exports, SymPrv);
-            this.ExportList.ResetAutoSortProperty();
-        }
-    }
-
-    public PE LoadImport(string ModuleName, DisplayModuleInfo CurrentModule = null, bool DelayLoad = false)
-    {
-        if (CurrentModule == null)
-        {
-            CurrentModule = this._SelectedModule;
-        }
-
-        Tuple<ModuleSearchStrategy, PE> ResolvedModule = BinaryCache.ResolveModule(
-            this.Pe,
-            ModuleName,
-            this.SxsEntriesCache,
-            this.CustomSearchFolders,
-            this.WorkingDirectory
-        );
-
-        string ModuleFilepath = (ResolvedModule.Item2 != null) ? ResolvedModule.Item2.Filepath : null;
-
-        // Not found module, returning PE without update module list
-        if (ModuleFilepath == null)
-        {
-            return ResolvedModule.Item2;
-        }
-
-        ModuleFlag ModuleFlags = ModuleFlag.NoFlag;
-        if (DelayLoad)
-            ModuleFlags |= ModuleFlag.DelayLoad;
-        if (ResolvedModule.Item1 == ModuleSearchStrategy.ApiSetSchema)
-            ModuleFlags |= ModuleFlag.ApiSet;
-
-        ModuleCacheKey ModuleKey = new ModuleCacheKey(ModuleName, ModuleFilepath);
-        if (!this.ProcessedModulesCache.TryGetValue(ModuleKey, out var module))
-        {
-            // apiset resolution are a bit trickier
-            if (ResolvedModule.Item1 == ModuleSearchStrategy.ApiSetSchema)
-            {
-                var ApiSetContractModule = new DisplayModuleInfo(
-                    BinaryCache.LookupApiSetLibrary(ModuleName),
-                    ResolvedModule.Item2,
-                    ResolvedModule.Item1,
-                    ModuleFlags
-                );
-                module = new ApiSetModuleInfo(ModuleName, ref ApiSetContractModule);
-            }
-            else
-            {
-                module = new DisplayModuleInfo(
-                    ModuleName,
-                    ResolvedModule.Item2,
-                    ResolvedModule.Item1,
-                    ModuleFlags
-                );
-
-            }
-
-            // add it to the module list
-            this.ProcessedModulesCache[ModuleKey] = module;
-            this.ModulesList.AddModule(module);
-        }
-
-        return ResolvedModule.Item2;
-    }
-
-
-    /// <summary>
-    /// Reentrant version of Collapse/Expand Node
-    /// </summary>
-    /// <param name="Item"></param>
-    /// <param name="ExpandNode"></param>
-    private void CollapseOrExpandAllNodes(ModuleTreeViewItem Item, bool ExpandNode)
-    {
-        Item.IsExpanded = ExpandNode;
-        foreach (ModuleTreeViewItem ChildItem in Item.Items)
-        {
-            CollapseOrExpandAllNodes(ChildItem, ExpandNode);
-        }
-    }
-
-    private void ExpandAllNodes_Executed(object sender, ExecutedRoutedEventArgs e)
-    {
-        // Expanding all nodes tends to slow down the application (massive allocations for node DataContext)
-        // TODO : Reduce memory pressure by storing tree nodes data context in a HashSet and find an async trick
-        // to improve the command responsiveness.
-        System.Windows.Controls.TreeView TreeNode = sender as System.Windows.Controls.TreeView;
-        CollapseOrExpandAllNodes((TreeNode.Items[0] as ModuleTreeViewItem), true);
-    }
-
-    private void CollapseAllNodes_Executed(object sender, ExecutedRoutedEventArgs e)
-    {
-        System.Windows.Controls.TreeView TreeNode = sender as System.Windows.Controls.TreeView;
-        CollapseOrExpandAllNodes((TreeNode.Items[0] as ModuleTreeViewItem), false);
-    }
-
-    private void DoFindModuleInList_Executed(object sender, ExecutedRoutedEventArgs e)
-    {
-        ModuleTreeViewItem Source = e.Source as ModuleTreeViewItem;
-        var SelectedModuleName = Source.GetTreeNodeHeaderName(Dependencies.Properties.Settings.Default.FullPath);
-
-        foreach (DisplayModuleInfo item in this.ModulesList.Items)
-        {
-            if (item.ModuleName == SelectedModuleName)
-            {
-
-                this.ModulesList.SelectedItem = item;
-                this.ModulesList.ScrollIntoView(item);
-                return;
-            }
-        }
-    }
-
-    private string CheckModuleFilePath(ExecutedRoutedEventArgs e)
-    {
-        ModuleTreeViewItem source = e.Source as ModuleTreeViewItem;
-        if (source == null)
-        {
-            return null;
-        }
-        return source.ModuleFilePath;
-    }
-
-    private void CopyFilePath_Executed(object sender, ExecutedRoutedEventArgs e)
-    {
-        string selectedModuleFilePath = CheckModuleFilePath(e);
-        if (string.IsNullOrEmpty(selectedModuleFilePath))
-        {
-            MessageBox.Show("No item is selected. Please select a valid item to copy.");
+        if (module == null)
             return;
-        }
 
-        Clipboard.SetText(selectedModuleFilePath);
+        ModulesList.SelectedItem = module;
+        ModulesList.ScrollIntoView(module);
     }
 
-    private void CopyFile_Executed(object sender, ExecutedRoutedEventArgs e)
-    {
-        string selectedModuleFilePath = CheckModuleFilePath(e);
-        if (string.IsNullOrEmpty(selectedModuleFilePath))
-        {
-            MessageBox.Show("No item is selected. Please select a valid item to copy.");
-            return;
-        }
-
-        System.Collections.Specialized.StringCollection paths = new System.Collections.Specialized.StringCollection();
-        paths.Add(selectedModuleFilePath);
-        Clipboard.SetFileDropList(paths);
-    }
-
-    private void OpenInExplorer_Executed(object sender, ExecutedRoutedEventArgs e)
-    {
-        string selectedModuleFilePath = CheckModuleFilePath(e);
-        if (string.IsNullOrEmpty(selectedModuleFilePath))
-        {
-            MessageBox.Show("No item is selected. Please select a valid item to open in explorer.");
-            return;
-        }
-
-        string commandParameter = "/select,\"" + selectedModuleFilePath + "\"";
-        Process.Start("explorer.exe", commandParameter);
-    }
-
-    private void OpenPeviewer_Executed(object sender, ExecutedRoutedEventArgs e)
-    {
-        string selectedModuleFilePath = CheckModuleFilePath(e);
-        if (string.IsNullOrEmpty(selectedModuleFilePath))
-        {
-            MessageBox.Show("No item is selected. Please select a valid item to view in Peviewer.");
-            return;
-        }
-
-        string programPath = Dependencies.Properties.Settings.Default.PeViewerPath;
-        if (!string.IsNullOrEmpty(programPath) && !Path.IsPathRooted(programPath))
-        {
-            programPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, programPath);
-        }
-
-        if (!File.Exists(programPath))
-        {
-            MessageBox.Show($"{programPath} file could not be found !");
-            return;
-        }
-
-        Process PeviewerProcess = new Process();
-        PeviewerProcess.StartInfo.FileName = programPath;
-        PeviewerProcess.StartInfo.Arguments = $"\"{selectedModuleFilePath}\"";
-        PeviewerProcess.Start();
-    }
-
-    private void OpenNewApp_Executed(object sender, ExecutedRoutedEventArgs e)
-    {
-        string selectedModuleFilePath = CheckModuleFilePath(e);
-        if (string.IsNullOrEmpty(selectedModuleFilePath))
-        {
-            MessageBox.Show("No item is selected. Please select a valid item to view in separate application.");
-            return;
-        }
-
-        Process OtherDependenciesProcess = new Process();
-        OtherDependenciesProcess.StartInfo.FileName = System.Windows.Forms.Application.ExecutablePath;
-        OtherDependenciesProcess.StartInfo.Arguments = string.Format("\"{0:s}\"", selectedModuleFilePath);
-        OtherDependenciesProcess.Start();
-    }
-
-    private void ExpandAllParentNode(ModuleTreeViewItem Item)
-    {
-        if (Item != null)
-        {
-            ExpandAllParentNode(Item.Parent as ModuleTreeViewItem);
-            Item.IsExpanded = true;
-        }
-    }
-
-    /// <summary>
-    /// Reentrant version of Collapse/Expand Node
-    /// </summary>
-    /// <param name="Item"></param>
-    /// <param name="ExpandNode"></param>
-    private ModuleTreeViewItem FindModuleInTree(ModuleTreeViewItem Item, DisplayModuleInfo Module, bool Highlight = false)
-    {
-
-        if (Item.GetTreeNodeHeaderName(Dependencies.Properties.Settings.Default.FullPath) == Module.ModuleName)
-        {
-            if (Highlight)
-            {
-                ExpandAllParentNode(Item.Parent as ModuleTreeViewItem);
-                Item.IsSelected = true;
-                Item.BringIntoView();
-                Item.Focus();
-            }
-
-            return Item;
-        }
-
-        // BFS style search -> return the first matching node with the lowest "depth"
-        foreach (ModuleTreeViewItem ChildItem in Item.Items)
-        {
-            if (ChildItem.GetTreeNodeHeaderName(Dependencies.Properties.Settings.Default.FullPath) == Module.ModuleName)
-            {
-                if (Highlight)
-                {
-                    ExpandAllParentNode(Item);
-                    ChildItem.IsSelected = true;
-                    ChildItem.BringIntoView();
-                    ChildItem.Focus();
-                }
-
-                return Item;
-            }
-        }
-
-        foreach (ModuleTreeViewItem ChildItem in Item.Items)
-        {
-            ModuleTreeViewItem matchingItem = FindModuleInTree(ChildItem, Module, Highlight);
-
-            // early exit as soon as we find a matching node
-            if (matchingItem != null)
-                return matchingItem;
-        }
-
-        return null;
-    }
-
-
-    public RelayCommand DoFindModuleInTree
-    {
-        get
-        {
-            return new RelayCommand((param) =>
-            {
-                DisplayModuleInfo SelectedModule = (param as DisplayModuleInfo);
-                ModuleTreeViewItem TreeRootItem = this.DllTreeView.Items[0] as ModuleTreeViewItem;
-
-                FindModuleInTree(TreeRootItem, SelectedModule, true);
-            });
-        }
-    }
-
-    public RelayCommand ConfigureSearchOrderCommand
-    {
-        get
-        {
-            return new RelayCommand((param) =>
-            {
-                ModuleSearchOrder modalWindow = new ModuleSearchOrder(ProcessedModulesCache);
-                modalWindow.ShowDialog();
-            });
-        }
-    }
-    #endregion // Commands
-
+    [RelayCommand]
+    private void ConfigureSearchOrder() => new ModuleSearchOrder(modules.Values) { Owner = Window.GetWindow(this) }.ShowDialog();
 }
