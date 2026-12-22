@@ -7,14 +7,14 @@ namespace Dependencies;
 public sealed class DisplayPeImport : DisplaySymbol
 {
     private readonly PeImport import;
-    private readonly ModuleData module;
+    private readonly Dependency module;
 
-    internal DisplayPeImport(PeImport import, ModuleData module, bool found)
+    internal DisplayPeImport(PeImport import, Dependency module, bool found)
         : base(import.Name, import.ImportByOrdinal ? import.Ordinal : null)
     {
         this.import = import;
         this.module = module;
-        if (module.Location == ModuleSearchStrategy.ApiSetWithoutHost)
+        if (module.Resolution.Status == ResolutionStatus.ApiSetWithoutHost)
             StatusIcon = IconKind.DelayLoad;
         else
         {

@@ -66,7 +66,7 @@ public sealed class BinaryCacheTests
 
     [TestCase(true)]
     [TestCase(false)]
-    public void NativeRedirectSurvivesUnmappingAndBlocksFallbackWhenMissing(bool required)
+    public void NativeRedirectSurvivesUnmappingAndBlocksFallbackWhenMissing(bool delayed)
     {
         var root = CopyFile("changepk.exe");
         var plugin = Path.Combine(directory, "Plugin.dll");
@@ -76,13 +76,16 @@ public sealed class BinaryCacheTests
             </assembly>
             """);
         var resolver = new ModuleResolver(cache, cache.GetBinary(root));
-        Assert.That(cache.GetBinary(plugin), Is.Not.Null);
+        var importer = cache.GetBinary(plugin);
+        Assert.That(importer, Is.Not.Null);
         File.Delete(plugin);
 
-        var result = resolver.ResolveImport("KERNEL32.dll", required, plugin);
-        Assert.That(result.Strategy, Is.EqualTo(ModuleSearchStrategy.NOT_FOUND));
-        Assert.That(resolver.ResolveImport("kernel32.dll").Strategy, Is.EqualTo(ModuleSearchStrategy.WellKnownDlls));
-        Assert.That(resolver.ResolveImport("kernel32.dll", importerPath: plugin, isManaged: true).Strategy,
+        var result = resolver.ResolveNativeImport(importer, "KERNEL32.dll", delayed);
+        Assert.That(result.Status, Is.EqualTo(ResolutionStatus.Missing));
+        Assert.That(result.Strategy, Is.Null);
+        Assert.That(resolver.ResolveNativeImport(resolver.Root, "kernel32.dll").Strategy,
+            Is.EqualTo(ModuleSearchStrategy.WellKnownDlls));
+        Assert.That(resolver.ResolvePInvoke(importer, "kernel32.dll").Strategy,
             Is.EqualTo(ModuleSearchStrategy.WellKnownDlls));
     }
 
@@ -152,7 +155,7 @@ public sealed class BinaryCacheTests
 
         var image = cache.GetBinary(host);
         var resolver = new ManagedAssemblySearch(cache, image);
-        Assert.That(image.AssemblyReferences.Select(resolver.Resolve), Is.EqualTo(new PeSnapshot[3]));
+        Assert.That(image.AssemblyReferences.Select(r => resolver.Resolve(r)), Is.EqualTo(new PeSnapshot[3]));
     }
 
     [Test]
@@ -297,7 +300,7 @@ public sealed class BinaryCacheTests
         var file = CopyFile("DevicePairingFolder.dll");
         var root = cache.GetBinary(file);
         var resolver = new ModuleResolver(cache, root);
-        var result = resolver.ResolveImport("DEVICEPAIRINGFOLDER.DLL");
+        var result = resolver.ResolveNativeImport(root, "DEVICEPAIRINGFOLDER.DLL");
         Assert.That(result.Module, Is.SameAs(root));
         Assert.That(result.Strategy, Is.EqualTo(ModuleSearchStrategy.ApplicationDirectory));
         Assert.That(Path.GetFileName(result.Filepath), Is.EqualTo("DEVICEPAIRINGFOLDER.DLL"));
@@ -325,8 +328,9 @@ public sealed class BinaryCacheTests
         var resolver = new ModuleResolver(cache, cache.GetBinary(host));
         foreach (var name in new[] { "Helper.dll", incompatible })
         {
-            var result = resolver.ResolveImport(name, isManaged: isManaged);
-            Assert.That(result.Strategy, Is.EqualTo(ModuleSearchStrategy.ArchitectureMismatch), name);
+            var result = isManaged ? resolver.ResolvePInvoke(resolver.Root, name) : resolver.ResolveNativeImport(resolver.Root, name);
+            Assert.That(result.Status, Is.EqualTo(ResolutionStatus.ArchitectureMismatch), name);
+            Assert.That(result.Strategy, Is.Null);
             Assert.That(result.Module, Is.Null);
             Assert.That(result.Filepath, Is.Null);
         }
@@ -343,9 +347,9 @@ public sealed class BinaryCacheTests
 
         var resolver = new ModuleResolver(cache, cache.GetBinary(host));
         // An existing incompatible target must not be hidden by retrying with a .dll suffix.
-        var literal = resolver.ResolveImport(path, isManaged: true);
-        Assert.That(literal.Strategy, Is.EqualTo(ModuleSearchStrategy.ArchitectureMismatch));
-        var anyCpu = resolver.ResolveImport(path + ".dll", isManaged: true);
+        var literal = resolver.ResolvePInvoke(resolver.Root, path);
+        Assert.That(literal.Status, Is.EqualTo(ResolutionStatus.ArchitectureMismatch));
+        var anyCpu = resolver.ResolvePInvoke(resolver.Root, path + ".dll");
         Assert.That(anyCpu.Strategy, Is.EqualTo(ModuleSearchStrategy.Fullpath));
         Assert.That(anyCpu.Module, Is.SameAs(cache.GetBinary(path + ".dll")));
     }
@@ -361,9 +365,11 @@ public sealed class BinaryCacheTests
     }
 
     [Test]
-    public void ResolvesBareNameWithoutAnExplicitRoot()
+    public void ResolvesExtensionlessNativeImportUsingTheTargetSystemDirectory()
     {
-        var result = cache.ResolveModule("kernel32.dll");
+        var root = cache.GetBinary(Path.Combine(Environment.SystemDirectory, "cmd.exe"));
+        var result = new ModuleResolver(cache, root).ResolveNativeImport(root, "kernel32");
+        Assert.That(result.Status, Is.EqualTo(ResolutionStatus.Resolved));
         Assert.That(result.Strategy, Is.EqualTo(ModuleSearchStrategy.WellKnownDlls));
         Assert.That(result.Module.Filepath, Is.EqualTo(Path.Combine(Environment.SystemDirectory, "kernel32.dll")).IgnoreCase);
         Assert.That(result.Module.Processor, Is.Not.EqualTo("x86"));
@@ -376,9 +382,18 @@ public sealed class BinaryCacheTests
         var image = cache.GetBinary(typeof(System.Windows.DependencyObject).Assembly.Location);
         var resolver = new ModuleResolver(cache, image);
 
-        Assert.That(resolver.ResolveImport(host, isManaged: true).IsMissingOptionalImport, Is.True);
-        Assert.That(resolver.ResolveImport(host, isManaged: true, isRequired: true).Strategy, Is.EqualTo(ModuleSearchStrategy.NOT_FOUND));
-        Assert.That(resolver.ResolveImport(host).Strategy, Is.EqualTo(ModuleSearchStrategy.NOT_FOUND));
+        var pinvoke = resolver.ResolvePInvoke(image, host);
+        Assert.That(pinvoke.Status, Is.EqualTo(ResolutionStatus.OptionalClrImport));
+        Assert.That(pinvoke.IsMissingOptionalImport, Is.True);
+        Assert.That(resolver.ResolveNativeImport(image, host).Status, Is.EqualTo(ResolutionStatus.Missing));
+    }
+
+    [Test]
+    public void LoadsNativeSystemModuleWithoutOpeningItsWow64Counterpart()
+    {
+        // On 64-bit Windows this file is in System32 and has no SysWOW64 counterpart.
+        var path = Path.Combine(Environment.SystemDirectory, "apisetschema.dll");
+        Assert.That(cache.GetBinary(path)?.Filepath, Is.EqualTo(path).IgnoreCase);
     }
 
     [Test]
@@ -389,7 +404,7 @@ public sealed class BinaryCacheTests
         Assert.That(root.Processor, Is.EqualTo("x86"));
         Assert.That(root.Imports, Is.Not.Empty);
         var resolver = new ModuleResolver(cache, root);
-        var resolved = resolver.ResolveImport("kernel32.dll", isRequired: true);
+        var resolved = resolver.ResolveNativeImport(root, "kernel32.dll");
         Assert.That(resolved.Module.Filepath, Is.EqualTo(Path.Combine(system, "kernel32.dll")).IgnoreCase);
         Assert.That(resolved.Module.Processor, Is.EqualTo("x86"));
         Assert.That(resolved.Module.Exports, Is.Not.Empty);
@@ -529,7 +544,7 @@ public sealed class BinaryCacheTests
         File.Copy(path, copy);
         var local = cache.GetBinary(copy);
         var isolated = new ManagedAssemblySearch(cache, local);
-        Assert.That(local.AssemblyReferences.Select(isolated.Resolve), Is.All.Null);
+        Assert.That(local.AssemblyReferences.Select(r => isolated.Resolve(r)), Is.All.Null);
     }
 
     [TestCase(Machine.I386, "GAC_32")]
@@ -577,7 +592,7 @@ public sealed class BinaryCacheTests
         var image = cache.GetBinary(host);
         var resolver = new ManagedAssemblySearch(cache, image);
         var references = image.AssemblyReferences.Where(r => r.Name == name);
-        Assert.That(references.Select(resolver.Resolve), Is.EqualTo(new PeSnapshot[4]));
+        Assert.That(references.Select(r => resolver.Resolve(r)), Is.EqualTo(new PeSnapshot[4]));
     }
 
     [Test]
@@ -594,7 +609,7 @@ public sealed class BinaryCacheTests
         var image = cache.GetBinary(host);
         var resolver = new ManagedAssemblySearch(cache, image);
         var references = image.AssemblyReferences.Where(r => r.Name == "System");
-        Assert.That(references.Select(resolver.Resolve), Is.EqualTo(new PeSnapshot[3]));
+        Assert.That(references.Select(r => resolver.Resolve(r)), Is.EqualTo(new PeSnapshot[3]));
     }
 
     [Test]
@@ -620,7 +635,7 @@ public sealed class BinaryCacheTests
 
         var image = cache.GetBinary(host);
         var resolver = new ManagedAssemblySearch(cache, image);
-        Assert.That(image.AssemblyReferences.Select(resolver.Resolve), Is.All.Null);
+        Assert.That(image.AssemblyReferences.Select(r => resolver.Resolve(r)), Is.All.Null);
     }
 
     [Test]

@@ -5,7 +5,6 @@ using System.Collections.ObjectModel;
 using System.IO;
 using System.Windows;
 using System.Windows.Input;
-using System.Windows.Media;
 
 namespace Dependencies;
 
@@ -144,13 +143,8 @@ public sealed partial class SearchFolder : Window
             Folders.EditEntryCommand.Execute(null);
     }
 
-    private void SearchFolder_DragOver(object sender, DragEventArgs e)
-    {
+    private void SearchFolder_DragOver(object sender, DragEventArgs e) =>
         e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
-        SearchFoldersList.Background = Brushes.LightGray;
-    }
-
-    private void SearchFolder_DragLeave(object sender, DragEventArgs e) => SearchFoldersList.Background = Brushes.Gainsboro;
 
     private void SearchFolder_Drop(object sender, DragEventArgs e)
     {
@@ -159,6 +153,5 @@ public sealed partial class SearchFolder : Window
             foreach (var path in paths.Where(Directory.Exists))
                 Folders.SearchFolders.Add(new SearchFolderItem { Folder = path });
         }
-        SearchFoldersList.Background = Brushes.Gainsboro;
     }
 }

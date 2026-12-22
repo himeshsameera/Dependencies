@@ -6,6 +6,7 @@
         xmlns:local="clr-namespace:Dependencies"
         mc:Ignorable="d"
         Title="Search folders customization"
+        WindowStartupLocation="CenterOwner"
         Height="400"
         Width="600">
   <Grid Margin="10 10 10 10"
@@ -83,10 +84,7 @@
                  AllowDrop="True"
                  Drop="SearchFolder_Drop"
                  DragOver="SearchFolder_DragOver"
-                 DragLeave="SearchFolder_DragLeave"
                  MouseDoubleClick="SearchFoldersList_MouseDoubleClick"
-                 Background="#FFE2E2E2"
-                 FontSize="10"
                  Grid.Column="0">
           <ListBox.ItemTemplate>
             <DataTemplate>

@@ -2,7 +2,6 @@ using NUnit.Framework;
 using System.Buffers.Binary;
 using System.IO;
 using System.Reflection.PortableExecutable;
-using System.Text.Json;
 
 namespace Dependencies.Test;
 
@@ -149,7 +148,7 @@ public sealed class PeTests
         var path = Path.GetTempFileName();
         try
         {
-            WriteWithUnreadableImport(path);
+            ImportTestImage.WriteWithUnreadableImport(path);
             var image = PeSnapshot.Read(path, PeReadOptions.Imports);
             var descriptor = image.Imports[0];
             Assert.That(descriptor.GetUnreadableEntryCount(), Is.EqualTo(1));
@@ -158,7 +157,7 @@ public sealed class PeTests
 
             var result = new DependencyResult(image);
             var target = PeSnapshot.Read(Path.Combine(Environment.SystemDirectory, descriptor.Name), PeReadOptions.Exports);
-            var module = new ModuleData(descriptor.Name, target, ModuleSearchStrategy.WellKnownDlls);
+            var module = new Dependency(descriptor.Name, ModuleResolution.Resolved(target, ModuleSearchStrategy.WellKnownDlls));
             result.AddNativeImport(module, [descriptor]);
             Assert.That(result.Error, Does.Contain("unreadable").IgnoreCase);
             Assert.That(module.Flags.HasFlag(ModuleFlag.UnreadableImports), Is.True);
@@ -167,50 +166,5 @@ public sealed class PeTests
         {
             File.Delete(path);
         }
-    }
-
-    [TestCase(false)]
-    [TestCase(true)]
-    public void ImportListingReportsUnreadableEntriesOnStandardError(bool json)
-    {
-        var path = Path.GetTempFileName();
-        try
-        {
-            WriteWithUnreadableImport(path);
-            var (exitCode, output, error) = TestEnvironment.RunCli(json ? ["-json", "-imports", path] : ["-imports", path]);
-            Assert.That(exitCode, Is.Zero, error);
-            Assert.That(error, Does.Contain("unreadable").And.Contain("ADVAPI32.dll").And.Contain(path));
-            Assert.That(output, Does.Contain("EventRegister"));
-            if (json)
-            {
-                using var document = JsonDocument.Parse(output);
-                var descriptor = document.RootElement.GetProperty("Imports")[0];
-                Assert.That(descriptor.GetProperty("NumberOfEntries").GetInt32(),
-                    Is.EqualTo(descriptor.GetProperty("ImportList").GetArrayLength() + 1));
-            }
-        }
-        finally
-        {
-            File.Delete(path);
-        }
-    }
-
-    private static void WriteWithUnreadableImport(string path)
-    {
-        var bytes = File.ReadAllBytes(TestEnvironment.TestDataPath("changepk.exe"));
-        using var pe = new PEReader(new MemoryStream(bytes));
-        var headers = pe.PEHeaders;
-        int FileOffset(int rva)
-        {
-            var section = headers.SectionHeaders[headers.GetContainingSectionIndex(rva)];
-            return section.PointerToRawData + rva - section.VirtualAddress;
-        }
-
-        // The first descriptor imports from ADVAPI32. Leave the DLL and other
-        // names intact but point the first PE32+ thunk outside every section.
-        var descriptor = FileOffset(headers.PEHeader.ImportTableDirectory.RelativeVirtualAddress);
-        var lookupTable = FileOffset(BitConverter.ToInt32(bytes, descriptor));
-        BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(lookupTable), 1);
-        File.WriteAllBytes(path, bytes);
     }
 }

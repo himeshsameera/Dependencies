@@ -4,7 +4,7 @@ public sealed partial class DependencyImportList : DependencyCustomListView
 {
     public DependencyImportList() => InitializeComponent();
 
-    internal void SetImports(ModuleData module, DependencyResult parent)
+    internal void SetImports(Dependency module, DependencyResult parent)
     {
         if (parent.NativeImports.GetValueOrDefault(module.Name) != module)
         {

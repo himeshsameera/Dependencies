@@ -9,6 +9,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Test" />
     <ProjectReference Include="..\ClrPhlib\ClrPhlib.vcxproj" />
     <ProjectReference Include="..\DependenciesLib\DependenciesLib.csproj" />
   </ItemGroup>

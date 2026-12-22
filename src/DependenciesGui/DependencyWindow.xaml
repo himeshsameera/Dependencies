@@ -30,8 +30,7 @@
       <TreeView x:Name="DllTreeView"
                 HorizontalContentAlignment="Stretch"
                 VerticalContentAlignment="Stretch"
-                Padding="0"
-                SelectedItemChanged="OnTreeViewSelectedItemChanged">
+                Padding="0">
 
         <TreeView.InputBindings>
           <KeyBinding Gesture="Ctrl+M" Command="{Binding FindModuleInListCommand}"
@@ -84,7 +83,6 @@
             </Setter>
             <Setter Property="Tag" Value="{Binding DataContext, RelativeSource={RelativeSource AncestorType=TreeView}}" />
             <Setter Property="ToolTip" Value="{Binding Status}" />
-            <Setter Property="FontFamily" Value="{Binding Source={x:Static properties:Settings.Default}, Path=Font}" />
             <Setter Property="ContextMenu" Value="{StaticResource TreeItemContextMenu}" />
           </Style>
         </TreeView.Resources>
@@ -128,8 +126,7 @@
                   Grid.Row="1" />
 
     <local:DependencyModuleList x:Name="ModulesList"
-                                Grid.Row="2"
-                                PreviewMouseLeftButtonUp="OnModuleViewSelectedItemChanged" />
+                                Grid.Row="2" />
 
   </Grid>
 </TabItem>

@@ -2,7 +2,6 @@ using Dependencies.ClrPh;
 using Dependencies.Properties;
 using System.Diagnostics;
 using System.IO;
-using System.Reflection;
 using System.Windows;
 using System.Windows.Shell;
 
@@ -13,9 +12,8 @@ public sealed partial class App : Application
     private async void App_Startup(object sender, StartupEventArgs e)
     {
         Phlib.InitializePhLib();
-        SetDropDownMenuToBeRightAligned();
 
-        var window = new MainWindow { IsMaster = true };
+        var window = new MainWindow();
         window.Show();
         if (e.Args.Length > 0)
             await window.OpenNewDependencyWindowAsync(e.Args[0]);
@@ -24,22 +22,6 @@ public sealed partial class App : Application
     private void App_Exit(object sender, ExitEventArgs e)
     {
         Settings.Default.Save();
-    }
-
-    private static void SetDropDownMenuToBeRightAligned()
-    {
-        var menuDropAlignmentField = typeof(SystemParameters).GetField("_menuDropAlignment", BindingFlags.NonPublic | BindingFlags.Static);
-        Action setAlignmentValue = () =>
-        {
-            if (SystemParameters.MenuDropAlignment && menuDropAlignmentField != null) menuDropAlignmentField.SetValue(null, false);
-        };
-
-        setAlignmentValue();
-
-        SystemParameters.StaticPropertyChanged += (sender, e) =>
-        {
-            setAlignmentValue();
-        };
     }
 
     public static void OpenUrl(string url) => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });

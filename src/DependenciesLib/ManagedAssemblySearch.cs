@@ -6,7 +6,7 @@ using System.Text.Json.Nodes;
 
 namespace Dependencies;
 
-public sealed class ManagedAssemblySearch
+internal sealed class ManagedAssemblySearch
 {
     private sealed record SearchPaths(string[] Directories, string TargetProcessor, Version FrameworkVersion = null,
         IReadOnlyList<(string Directory, string Prefix)> GacDirectories = null,
@@ -15,9 +15,11 @@ public sealed class ManagedAssemblySearch
     private readonly BinaryCache cache;
     private readonly string applicationDirectory;
     private readonly SearchPaths localOnly;
-    private readonly Lazy<string> targetProcessor;
+    private readonly Dictionary<PeSnapshot, SearchPaths> importerPaths = [];
     private readonly Lazy<SearchPaths> search;
     private readonly Lazy<List<BindingRedirect>> redirects;
+
+    public string TargetProcessor { get; }
 
     public ManagedAssemblySearch(BinaryCache cache, PeSnapshot image)
     {
@@ -26,25 +28,29 @@ public sealed class ManagedAssemblySearch
         applicationDirectory = root.DirectoryName;
         // A missing runtime configuration does not erase a fixed PE architecture.
         localOnly = new([], image.IsAnyCpu ? null : image.Processor);
-        // Defer configuration reads until a managed reference needs them.
-        targetProcessor = new(() => FindPe.GetTargetProcessor(image), isThreadSafe: false);
+        TargetProcessor = FindPe.GetTargetProcessor(image);
+        // Defer framework and binding-policy reads until a managed reference needs them.
         search = new(() => GetSearchPaths(root, image), isThreadSafe: false);
         redirects = new(() => BindingRedirect.Read(root.FullName + ".config"), isThreadSafe: false);
     }
 
-    public IEnumerable<(ManagedAssemblyReference Reference, PeSnapshot Assembly)> ResolveReferences(PeSnapshot importer)
+    public PeSnapshot Resolve(ManagedAssemblyReference reference, PeSnapshot importer = null)
     {
+        if (search.Value is { } paths)
+            return Resolve(reference, paths);
+        if (importer == null)
+            return Resolve(reference, localOnly);
+
         // A native host may have no runtime information. Use the importer's Framework
         // version while keeping the host's architecture and application directory.
-        var paths = search.Value;
-        var processor = paths?.TargetProcessor ?? targetProcessor.Value;
-        if (paths == null && GetFrameworkVersion(importer, processor) is { } version)
-            paths = GetFrameworkPaths(processor, version);
-        foreach (var reference in importer.GetAssemblyReferences(processor))
-            yield return (reference, Resolve(reference, paths ?? localOnly));
+        if (!importerPaths.TryGetValue(importer, out paths))
+        {
+            paths = GetFrameworkVersion(importer, TargetProcessor) is { } version
+                ? GetFrameworkPaths(TargetProcessor, version) : localOnly;
+            importerPaths.Add(importer, paths);
+        }
+        return Resolve(reference, paths);
     }
-
-    public PeSnapshot Resolve(ManagedAssemblyReference reference) => Resolve(reference, search.Value ?? localOnly);
 
     // Probe only the target's files. The analyzer's working directory and runtime
     // can contain assemblies with the same names but different implementations.
@@ -128,10 +134,11 @@ public sealed class ManagedAssemblySearch
 
     private const string RuntimeConfigSuffix = ".runtimeconfig.json";
 
-    internal static string[] FindRuntimeConfigs(FileInfo root, out string install)
+    // Only the target's own configuration or its SDK/shared-framework default applies.
+    internal static (string Config, string Install) FindRuntimeConfig(FileInfo root)
     {
         var parent = root.Directory.Parent;
-        install = null;
+        string install = null;
         var rootConfig = Path.ChangeExtension(root.FullName, RuntimeConfigSuffix);
         if (parent?.Parent != null && parent.Name.Equals("sdk", StringComparison.OrdinalIgnoreCase) &&
             File.Exists(Path.Combine(parent.Parent.FullName, "dotnet.exe")))
@@ -149,30 +156,7 @@ public sealed class ManagedAssemblySearch
             if (!File.Exists(rootConfig))
                 rootConfig = Path.Combine(root.DirectoryName, parent.Name + RuntimeConfigSuffix);
         }
-        if (File.Exists(rootConfig))
-            return [rootConfig];
-        return install == null && root.Extension.Equals(".dll", StringComparison.OrdinalIgnoreCase)
-            ? FindLibraryConfigs(root) : [];
-    }
-
-    private static string[] FindLibraryConfigs(FileInfo root)
-    {
-        const string depsSuffix = ".deps.json";
-        var matches = new List<string>();
-        try
-        {
-            foreach (var deps in Directory.EnumerateFiles(root.DirectoryName, "*" + depsSuffix))
-            {
-                var config = deps[..^depsSuffix.Length] + RuntimeConfigSuffix;
-                if (File.Exists(config) && ListsRuntimeAssembly(deps, root.Name))
-                    matches.Add(config);
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return [];
-        }
-        return matches.ToArray();
+        return (File.Exists(rootConfig) ? rootConfig : null, install);
     }
 
     private static JsonObject ReadJsonObject(string path)
@@ -189,22 +173,6 @@ public sealed class ManagedAssemblySearch
         var manifest = ReadJsonObject(deps);
         return manifest?["runtimeTarget"] is JsonObject runtimeTarget && GetString(runtimeTarget["name"]) is { } name &&
             manifest["targets"] is JsonObject targets ? targets[name] as JsonObject : null;
-    }
-
-    private static bool ListsRuntimeAssembly(string deps, string fileName)
-    {
-        try
-        {
-            // Package assets may be listed as lib/<tfm>/Library.dll.
-            return ReadRuntimeTarget(deps)?.Select(package => (package.Value as JsonObject)?["runtime"])
-                .OfType<JsonObject>().SelectMany(runtime => runtime)
-                .Any(asset => string.Equals(Path.GetFileName(asset.Key), fileName, StringComparison.OrdinalIgnoreCase)) == true;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
-        {
-            // An unreadable manifest should not hide a different application's match.
-            return false;
-        }
     }
 
     private static Dictionary<string, string> ReadRuntimeAssets(string deps, string processor)
@@ -249,45 +217,20 @@ public sealed class ManagedAssemblySearch
 
     private SearchPaths GetSearchPaths(FileInfo root, PeSnapshot image)
     {
-        static string DepsFile(string config) => config[..^RuntimeConfigSuffix.Length] + ".deps.json";
-
-        var configs = FindRuntimeConfigs(root, out var install);
-        if (configs.Length > 0)
+        var (config, install) = FindRuntimeConfig(root);
+        if (config != null)
         {
-            var processor = image.IsAnyCpu ? GetCommonHostProcessor(root, configs, install) : image.Processor;
-            if (processor == null)
-                return localOnly;
-
-            // Only use an override when every app hosting this library selects the same asset.
-            var assets = ReadRuntimeAssets(DepsFile(configs[0]), processor);
-            for (var i = 1; i < configs.Length && assets.Count > 0; i++)
-            {
-                var other = ReadRuntimeAssets(DepsFile(configs[i]), processor);
-                foreach (var (name, path) in assets)
-                {
-                    if (!string.Equals(other.GetValueOrDefault(name), path, StringComparison.OrdinalIgnoreCase))
-                        assets.Remove(name);
-                }
-            }
+            var assets = ReadRuntimeAssets(config[..^RuntimeConfigSuffix.Length] + ".deps.json", TargetProcessor);
 
             // A generic DOTNET_ROOT or Program Files fallback can point to another architecture.
-            install ??= GetDotNetRoot(processor);
-            if (NativeProcessor(Path.Combine(install, "dotnet.exe")) is { } host && host != processor)
-                return new([], processor, RuntimeAssets: assets);
-
-            // A library can be shared by several apps. Only probe frameworks that
-            // all of their runtime configs select after version roll-forward.
-            var common = GetSharedFrameworkDirectories(configs[0], install);
-            for (var i = 1; i < configs.Length && common.Length > 0; i++)
-            {
-                var selected = GetSharedFrameworkDirectories(configs[i], install);
-                common = common.Intersect(selected, StringComparer.OrdinalIgnoreCase).ToArray();
-            }
-            return new(common, processor, RuntimeAssets: assets);
+            install ??= GetDotNetRoot(TargetProcessor);
+            var frameworks = NativeProcessor(Path.Combine(install, "dotnet.exe")) is { } host && host != TargetProcessor
+                ? [] : GetSharedFrameworkDirectories(config, install);
+            return new(frameworks, TargetProcessor, RuntimeAssets: assets);
         }
 
-        if (GetFrameworkVersion(image, targetProcessor.Value) is { } version)
-            return GetFrameworkPaths(targetProcessor.Value, version);
+        if (GetFrameworkVersion(image, TargetProcessor) is { } version)
+            return GetFrameworkPaths(TargetProcessor, version);
 
         // A class library can be built with a .deps.json but no runtime configuration.
         if (image.IsClr && ReadRuntimeAssets(Path.ChangeExtension(root.FullName, ".deps.json"),
@@ -322,114 +265,39 @@ public sealed class ManagedAssemblySearch
         return new(directories, processor, version, gac);
     }
 
-    private sealed record FrameworkRequest(string Name, string VersionText, string Policy)
+    private static string[] GetSharedFrameworkDirectories(string config, string install)
     {
-        private readonly Version minimum = Version.TryParse(VersionText, out var version) ? version : null;
-
-        public bool Accepts(string directory, Version installed)
-        {
-            if (minimum == null || Policy == "disable")
-                return directory == VersionText;
-            if (installed == null || installed < minimum)
-                return false;
-
-            return Policy switch
-            {
-                "major" or "latestmajor" => true,
-                "minor" or "latestminor" => installed.Major == minimum.Major,
-                "latestpatch" => installed.Major == minimum.Major && installed.Minor == minimum.Minor,
-                _ => false
-            };
-        }
-    }
-
-    private static List<FrameworkRequest> ReadFrameworkRequests(string config)
-    {
-        var requests = new List<FrameworkRequest>();
         try
         {
-            if (!File.Exists(config) || ReadJsonObject(config)?["runtimeOptions"] is not JsonObject options)
-                return requests;
+            var shared = Path.GetFullPath(Path.Combine(install, "shared"));
+            bool InInstallation(string path) =>
+                string.Equals(Directory.GetParent(path)?.Parent?.FullName, shared, StringComparison.OrdinalIgnoreCase);
 
-            var frameworks = options["framework"] is JsonObject single
-                ? [single]
-                : (options["frameworks"] as JsonArray)?.OfType<JsonObject>() ?? [];
-            foreach (var framework in frameworks)
+            var directories = HostFxr.GetFrameworks(config, install);
+            if (directories.All(InInstallation))
+                return directories;
+
+            // Older target frameworks can roll forward into the analyzer's global installation,
+            // even across architectures. Starting with net7.0 the host probes only dotnet_root.
+            // Retry just that case without changing the requested versions or process environment.
+            var document = ReadJsonObject(config);
+            if (document?["runtimeOptions"] is not JsonObject options || options["includedFrameworks"] != null)
+                return []; // Self-contained deployments are already covered by application-local probing.
+            options["tfm"] = "net7.0";
+            var isolatedConfig = Path.GetTempFileName();
+            try
             {
-                var name = GetString(framework["name"]);
-                if (!SharedFrameworks.Contains(name) || GetString(framework["version"]) is not { } version)
-                    continue;
-
-                var policy = GetString(framework["rollForward"] ?? options["rollForward"])?.ToLowerInvariant() ?? "minor";
-                if ((framework["applyPatches"] ?? options["applyPatches"])?.GetValueKind() == JsonValueKind.False)
-                    policy = "disable";
-                requests.Add(new(name, version, policy));
+                File.WriteAllText(isolatedConfig, document.ToJsonString());
+                return HostFxr.GetFrameworks(isolatedConfig, install).Where(InInstallation).ToArray();
+            }
+            finally
+            {
+                File.Delete(isolatedConfig);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
         {
-            // Keep the other frameworks available if a nested config is unreadable.
-        }
-        return requests;
-    }
-
-    private static string[] GetSharedFrameworkDirectories(string rootConfig, string install)
-    {
-        var root = ReadFrameworkRequests(rootConfig);
-        var configs = new Dictionary<string, List<FrameworkRequest>>(StringComparer.OrdinalIgnoreCase);
-        var selected = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
-        // A selected framework can raise another framework's minimum version. Rebuild the
-        // constraints from the current selections so superseded versions leave no stale requests.
-        // An acyclic chain can introduce at most one level per supported framework.
-        for (var level = 0; level <= SharedFrameworks.Count; level++)
-        {
-            var requests = new List<FrameworkRequest>(root);
-            foreach (var (name, directory) in selected)
-            {
-                if (!configs.TryGetValue(directory, out var nested))
-                    configs[directory] = nested = ReadFrameworkRequests(Path.Combine(directory, name + RuntimeConfigSuffix));
-                requests.AddRange(nested);
-            }
-
-            var next = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var group in requests.GroupBy(request => request.Name, StringComparer.OrdinalIgnoreCase))
-            {
-                if (GetFrameworkDirectory(install, group) is { } path)
-                    next.Add(group.Key, path);
-            }
-
-            if (next.Count == selected.Count && next.All(item => selected.GetValueOrDefault(item.Key) == item.Value))
-                break;
-            selected = next;
-        }
-
-        // Search WindowsDesktop before the WindowsBase facade in Microsoft.NETCore.App.
-        return selected.OrderByDescending(item => item.Key.Equals("Microsoft.WindowsDesktop.App", StringComparison.OrdinalIgnoreCase))
-            .Select(item => item.Value).ToArray();
-    }
-
-    private static string GetFrameworkDirectory(string install, IGrouping<string, FrameworkRequest> requests)
-    {
-        var shared = new DirectoryInfo(Path.Combine(install, "shared", requests.Key));
-        try
-        {
-            if (!shared.Exists)
-                return null;
-
-            var candidates = shared.EnumerateDirectories()
-                .Select(d => (Directory: d, Version: Version.TryParse(d.Name, out var v) ? v : null))
-                .Where(d => requests.All(request => request.Accepts(d.Directory.Name, d.Version)));
-
-            // Major and Minor prefer the closest compatible version, then its highest patch.
-            var latest = requests.Any(request => request.Policy is "latestmajor" or "latestminor");
-            var ordered = latest ? candidates.OrderByDescending(d => d.Version)
-                : candidates.OrderBy(d => d.Version?.Major).ThenBy(d => d.Version?.Minor).ThenByDescending(d => d.Version);
-            return ordered.FirstOrDefault().Directory?.FullName;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return null;
+            return [];
         }
     }
 
@@ -437,26 +305,19 @@ public sealed class ManagedAssemblySearch
         File.Exists(path) && PeSnapshot.Read(path, PeReadOptions.Headers) is { IsClr: false, Processor: not "unknown" } host
             ? host.Processor : null;
 
-    // Multiple applications can share an AnyCPU library and still agree on the target architecture.
-    internal static string GetCommonHostProcessor(FileInfo file, string[] configs, string install)
+    internal static string GetHostProcessor(FileInfo file)
     {
-        var processor = GetHostProcessor(file.FullName, configs.FirstOrDefault(), install);
-        return configs.Skip(1).All(config => GetHostProcessor(file.FullName, config, install) == processor)
-            ? processor : null;
-    }
+        var (config, install) = FindRuntimeConfig(file);
+        if (config == null && install == null && !file.Extension.Equals(".exe", StringComparison.OrdinalIgnoreCase))
+            return null;
 
-    private static string GetHostProcessor(string rootPath, string config, string install)
-    {
         // The SDK and shared frameworks use their installation's dotnet.exe.
         if (install != null && NativeProcessor(Path.Combine(install, "dotnet.exe")) is { } runtime)
             return runtime;
 
         // AnyCPU assemblies have an I386 header even when launched by a 64-bit apphost.
-        var path = config == null
-            ? Path.ChangeExtension(rootPath, ".exe")
-            : config[..^RuntimeConfigSuffix.Length] + ".exe";
-        if (Path.GetExtension(rootPath).Equals(".dll", StringComparison.OrdinalIgnoreCase) &&
-            NativeProcessor(path) is { } host)
+        if (file.Extension.Equals(".dll", StringComparison.OrdinalIgnoreCase) &&
+            NativeProcessor(Path.ChangeExtension(file.FullName, ".exe")) is { } host)
             return host;
 
         return RuntimeInformation.OSArchitecture == Architecture.X64

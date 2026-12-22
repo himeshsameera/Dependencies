@@ -2,22 +2,51 @@ using Dependencies.ClrPh;
 
 namespace Dependencies;
 
-// Preserve each lookup's strategy and path spelling even when two imports share a snapshot.
-public sealed class ModuleResolution(PeSnapshot module, ModuleSearchStrategy strategy, string filepath)
+public enum ResolutionStatus
 {
-    internal static ModuleResolution Missing { get; } = new(null, ModuleSearchStrategy.NOT_FOUND, null);
-    internal static ModuleResolution WithoutHost { get; } = new(null, ModuleSearchStrategy.ApiSetWithoutHost, null);
-    internal static ModuleResolution ArchitectureMismatch { get; } = new(null, ModuleSearchStrategy.ArchitectureMismatch, null);
-    internal static ModuleResolution OptionalClrImport { get; } = new(null, ModuleSearchStrategy.OptionalClrImport, null);
-
-    public PeSnapshot Module { get; } = module;
-    public ModuleSearchStrategy Strategy { get; } = strategy;
-    public string Filepath { get; } = filepath;
-    public bool IsMissingOptionalImport =>
-        Strategy is ModuleSearchStrategy.ApiSetWithoutHost or ModuleSearchStrategy.OptionalClrImport;
+    Resolved,
+    ApiSetWithoutHost,
+    ArchitectureMismatch,
+    OptionalClrImport,
+    UnresolvedTypeForwarder,
+    Missing
 }
 
-/// <summary>Resolves imports for one application, one lookup at a time.</summary>
+// Preserve each lookup's strategy and path spelling even when two imports share a snapshot.
+public sealed record ModuleResolution
+{
+    private ModuleResolution(ResolutionStatus status) => Status = status;
+
+    public ResolutionStatus Status { get; }
+    public PeSnapshot Module { get; private init; }
+    public ModuleSearchStrategy? Strategy { get; private init; }
+    public string Filepath { get; private init; }
+    public string Host { get; private init; }
+    public bool IsMissingOptionalImport =>
+        Status is ResolutionStatus.ApiSetWithoutHost or ResolutionStatus.OptionalClrImport;
+
+    // List resolved modules in search order, followed by failures grouped by cause.
+    public (ResolutionStatus, ModuleSearchStrategy?) SearchOrder => (Status, Strategy);
+
+    public static ModuleResolution Resolved(PeSnapshot module, ModuleSearchStrategy strategy,
+        string filepath = null, string host = null)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        return new(ResolutionStatus.Resolved)
+        {
+            Module = module, Strategy = strategy, Filepath = filepath ?? module.Filepath, Host = host
+        };
+    }
+
+    public static ModuleResolution Unresolved(ResolutionStatus status, string host = null)
+    {
+        if (status == ResolutionStatus.Resolved)
+            throw new ArgumentException("A resolved import requires a module.", nameof(status));
+        return new(status) { Host = host };
+    }
+}
+
+/// <summary>Resolves native imports and managed references in one application's context.</summary>
 public sealed class ModuleResolver
 {
     private static readonly ApiSetSchema ApiSets = Phlib.GetApiSetSchema();
@@ -25,107 +54,119 @@ public sealed class ModuleResolver
         .Where(c => c is not (':' or '\\' or '/')).ToArray();
 
     private readonly BinaryCache cache;
-    private readonly Dictionary<string, SxsEntries> importerManifests = new(StringComparer.OrdinalIgnoreCase);
-    private readonly string rootPath;
+    private readonly ManagedAssemblySearch managed;
+    private readonly Dictionary<PeSnapshot, SxsEntries> importerManifests = [];
     private readonly string applicationDirectory;
     private readonly string workingDirectory;
     private readonly string[] customFolders;
     private readonly string[] pathFolders;
 
-    public string Processor { get; }
+    public PeSnapshot Root { get; }
+    public string Processor => managed.TargetProcessor;
     public string SystemDirectory { get; }
     public SxsEntries Manifest { get; }
 
     public ModuleResolver(BinaryCache cache, PeSnapshot root, IEnumerable<string> customFolders = null, string workingDirectory = null)
     {
         this.cache = cache;
-        rootPath = root.Filepath;
-        applicationDirectory = Path.GetDirectoryName(rootPath);
+        managed = new ManagedAssemblySearch(cache, root);
+        Root = root;
+        applicationDirectory = Path.GetDirectoryName(root.Filepath);
         this.workingDirectory = workingDirectory ?? applicationDirectory;
         this.customFolders = customFolders?.ToArray() ?? [];
         // Empty PATH entries would probe the analyzer's current directory.
         pathFolders = Environment.GetEnvironmentVariable("PATH")?.Split([';'], StringSplitOptions.RemoveEmptyEntries) ?? [];
-        Processor = FindPe.GetTargetProcessor(root);
         SystemDirectory = FindPe.GetSystemPath(Processor);
         Manifest = SxsManifest.GetSxsEntries(root, Processor);
     }
 
     // Null means an ordinary DLL. An empty host is a registered contract unavailable on this system.
-    public static string LookupApiSetLibrary(string moduleName, string importerPath)
+    private static string LookupApiSetLibrary(string moduleName, PeSnapshot importer)
     {
         if (!moduleName.StartsWith("api-", StringComparison.OrdinalIgnoreCase) &&
             !moduleName.StartsWith("ext-", StringComparison.OrdinalIgnoreCase))
             return null;
 
-        return ApiSets.Lookup(Path.GetFileNameWithoutExtension(moduleName))?.GetHost(Path.GetFileName(importerPath));
+        return ApiSets.Lookup(Path.GetFileNameWithoutExtension(moduleName))?.GetHost(Path.GetFileName(importer.Filepath));
     }
 
-    public ModuleResolution ResolveImport(string name, bool isRequired = false, string importerPath = null, bool isManaged = false)
+    public ModuleResolution ResolveAssembly(PeSnapshot importer, ManagedAssemblyReference reference)
     {
-        if (!isManaged && Path.GetExtension(name) == string.Empty)
+        if (managed.Resolve(reference, importer) is { } assembly)
+            return ModuleResolution.Resolved(assembly, ModuleSearchStrategy.ClrAssembly);
+
+        // A facade needs the target only when a consumer requests a forwarded type.
+        return ModuleResolution.Unresolved(reference.IsForwarderOnly
+            ? ResolutionStatus.UnresolvedTypeForwarder : ResolutionStatus.Missing);
+    }
+
+    public ModuleResolution ResolveNativeImport(PeSnapshot importer, string name, bool delayed = false)
+    {
+        if (Path.GetExtension(name) == string.Empty)
             name += ".dll";
 
         // The immediate importer selects the API set host and its own native SxS redirects.
-        importerPath ??= rootPath;
-        var host = LookupApiSetLibrary(name, importerPath);
+        var host = LookupApiSetLibrary(name, importer);
         if (host == "")
-            return isRequired ? ModuleResolution.Missing : ModuleResolution.WithoutHost;
+            return ModuleResolution.Unresolved(delayed ? ResolutionStatus.ApiSetWithoutHost : ResolutionStatus.Missing, host);
 
-        var declaringAssembly = isManaged ? importerPath : null;
-        var redirects = isManaged ? null : GetImporterManifest(importerPath);
-        var result = FindModule(host ?? name, declaringAssembly, host != null, redirects);
+        return FindModule(name, host, redirects: GetImporterManifest(importer));
+    }
+
+    public ModuleResolution ResolvePInvoke(PeSnapshot importer, string name)
+    {
+        var host = LookupApiSetLibrary(name, importer);
+        if (host == "")
+            return ModuleResolution.Unresolved(ResolutionStatus.ApiSetWithoutHost, host);
+
+        var result = FindModule(name, host, importer);
+        if (result.Status != ResolutionStatus.Missing || host != null)
+            return result;
 
         // P/Invoke probes the literal name first. Relative names can include dots.
-        if (result.Strategy == ModuleSearchStrategy.NOT_FOUND && isManaged && host == null &&
-            (!Path.IsPathRooted(name) || !Path.GetFileName(name).Contains(".")) &&
+        if ((!Path.IsPathRooted(name) || !Path.GetFileName(name).Contains(".")) &&
             !name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) &&
             !name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
-        {
-            return FindModule(name + ".dll", declaringAssembly, false);
-        }
+            return FindModule(name + ".dll", null, importer);
 
         // WindowsBase retains rights-management P/Invokes for a helper that .NET Desktop
         // doesn't ship. Keep the metadata and any real match supplied by the application.
-        if (result.Strategy == ModuleSearchStrategy.NOT_FOUND && !isRequired && isManaged &&
-            name.Equals("PresentationHost_cor3.dll", StringComparison.OrdinalIgnoreCase) &&
-            cache.GetBinary(declaringAssembly) is { AssemblyName: "WindowsBase" } importer &&
+        if (name.Equals("PresentationHost_cor3.dll", StringComparison.OrdinalIgnoreCase) &&
+            importer.AssemblyName == "WindowsBase" &&
             importer.AssemblyFullName.EndsWith(", PublicKeyToken=31bf3856ad364e35", StringComparison.Ordinal))
-            return ModuleResolution.OptionalClrImport;
+            return ModuleResolution.Unresolved(ResolutionStatus.OptionalClrImport);
 
         return result;
     }
 
-    public PeSnapshot ResolvePath(string path) =>
-        cache.GetBinary(Path.Combine(workingDirectory, path));
-
-    private SxsEntries GetImporterManifest(string path)
+    private SxsEntries GetImporterManifest(PeSnapshot importer)
     {
-        if (string.Equals(path, rootPath, StringComparison.OrdinalIgnoreCase))
-            return null;
-        if (importerManifests.TryGetValue(path, out var entries))
-            return entries;
-        if (cache.GetSingleFile(path) is not { } image)
+        if (importer == Root || importer.IsolationAwareManifest.Length == 0)
             return null;
 
         // Delay imports use the same estimate, since code can change the active context at runtime.
-        return importerManifests[path] = image.IsolationAwareManifest.Length == 0 ? null
-            : SxsManifest.GetSxsEntries(image, Processor, isDependency: true);
+        if (importerManifests.TryGetValue(importer, out var entries))
+            return entries;
+        return importerManifests[importer] = SxsManifest.GetSxsEntries(importer, Processor, isDependency: true);
     }
 
-    private ModuleResolution FindModule(string name, string declaringAssembly, bool isApiSet, SxsEntries redirects = null)
+    private ModuleResolution FindModule(string name, string host, PeSnapshot declaringAssembly = null, SxsEntries redirects = null)
     {
+        name = host ?? name;
+        var missing = ModuleResolution.Unresolved(ResolutionStatus.Missing, host);
+
         ModuleResolution Load(string path, ModuleSearchStrategy strategy, bool allowNetmodules = false)
         {
             if (cache.GetBinary(path) is not { } module)
-                return ModuleResolution.Missing;
+                return missing;
 
             // An absolute managed reference can also name an architecture-neutral assembly.
             var allowAnyCpu = (allowNetmodules && module.IsNetmodule) ||
                 (strategy == ModuleSearchStrategy.Fullpath && declaringAssembly != null);
             if (!module.SupportsProcessor(Processor, allowAnyCpu))
-                return ModuleResolution.ArchitectureMismatch;
+                return ModuleResolution.Unresolved(ResolutionStatus.ArchitectureMismatch, host);
 
-            return new ModuleResolution(module, isApiSet ? ModuleSearchStrategy.ApiSetSchema : strategy, path);
+            return ModuleResolution.Resolved(module, host != null ? ModuleSearchStrategy.ApiSetSchema : strategy, path, host);
         }
 
         ModuleResolution Probe(string directory, ModuleSearchStrategy strategy, bool allowNetmodules = false)
@@ -152,7 +193,7 @@ public sealed class ModuleResolver
         bool Matches(SxsEntry item) => string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase);
         var entry = redirects?.Find(Matches) ?? Manifest.Find(Matches);
         if (entry != null)
-            return entry.Path == SxsEntry.UnresolvedPath ? ModuleResolution.Missing : Load(entry.Path, ModuleSearchStrategy.SxS);
+            return entry.Path == SxsEntry.UnresolvedPath ? missing : Load(entry.Path, ModuleSearchStrategy.SxS);
 
         var known = Phlib.GetKnownDlls(Processor == "x86").Find(dll => string.Equals(dll, name, StringComparison.OrdinalIgnoreCase));
         if (known != null)
@@ -167,11 +208,11 @@ public sealed class ModuleResolver
 
         if (declaringAssembly != null)
         {
-            var runtime = FindPe.GetFrameworkProbeDirectory(cache.GetBinary(declaringAssembly), name, Processor);
+            var runtime = FindPe.GetFrameworkProbeDirectory(declaringAssembly, name, Processor);
             if (Probe(runtime, ModuleSearchStrategy.ClrRuntime) is { } framework)
                 return framework;
 
-            var directory = Path.GetDirectoryName(FindPe.GetClrAssemblyPath(Processor, declaringAssembly));
+            var directory = Path.GetDirectoryName(FindPe.GetClrAssemblyPath(Processor, declaringAssembly.Filepath));
             if (!string.Equals(directory, applicationDirectory, StringComparison.OrdinalIgnoreCase) &&
                 Probe(directory, ModuleSearchStrategy.ApplicationDirectory, allowNetmodules: true) is { } local)
                 return local;
@@ -183,6 +224,6 @@ public sealed class ModuleResolver
             ?? Probe(workingDirectory, ModuleSearchStrategy.WorkingDirectory)
             ?? ProbeFolders(pathFolders, ModuleSearchStrategy.Environment)
             ?? ProbeFolders(customFolders, ModuleSearchStrategy.UserDefined)
-            ?? ModuleResolution.Missing;
+            ?? missing;
     }
 }

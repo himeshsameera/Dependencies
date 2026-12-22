@@ -18,6 +18,7 @@
 
     <!-- C# projects -->
     <LangVersion>latest</LangVersion>
+    <CodePage>65001</CodePage>
     <TargetFramework Condition="'$(MSBuildProjectExtension)' == '.csproj'">net11.0-windows</TargetFramework>
     <Platforms>x64;ARM64</Platforms>
     <WarningLevel>9999</WarningLevel>
@@ -63,6 +64,7 @@
   <ItemDefinitionGroup Condition="'$(MSBuildProjectExtension)' == '.vcxproj'">
     <ClCompile>
       <LanguageStandard>stdcpp20</LanguageStandard>
+      <AdditionalOptions>/source-charset:utf-8 %(AdditionalOptions)</AdditionalOptions>
       <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <WarningLevel>Level4</WarningLevel>

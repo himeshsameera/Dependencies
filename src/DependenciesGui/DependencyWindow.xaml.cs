@@ -4,23 +4,20 @@ using Dependencies.Properties;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Input;
 
 namespace Dependencies;
 
 public sealed class ModuleTreeViewItem : TreeViewItem
 {
-    // One snapshot per resolved file in this tree, even when several import names share a host.
+    // Occurrences expand independently, but a dependency error below a file
+    // affects every branch that imports it, including branches added later.
     private sealed class TreeWarnings
     {
         private readonly Dictionary<PeSnapshot, List<ModuleTreeViewItem>> waiting = [];
         private readonly HashSet<PeSnapshot> warned = [];
 
-        public void Register(ModuleTreeViewItem node)
+        public void Register(PeSnapshot image, ModuleTreeViewItem node)
         {
-            if (node.Module.Data.Image is not { } image)
-                return;
-
             if (warned.Contains(image))
             {
                 node.MarkChildError();
@@ -37,7 +34,7 @@ public sealed class ModuleTreeViewItem : TreeViewItem
             if (!warned.Add(image))
                 return;
 
-            // Queue each file once, including when two DLLs depend on each other.
+            // Visit each file once, including when two DLLs depend on each other.
             var pending = new Queue<PeSnapshot>();
             pending.Enqueue(image);
             while (pending.TryDequeue(out var current))
@@ -57,48 +54,37 @@ public sealed class ModuleTreeViewItem : TreeViewItem
 
     private readonly TreeWarnings warnings;
 
-    internal ModuleTreeViewItem(DisplayModuleInfo listEntry, ModuleTreeViewItem parent = null, ModuleData import = null)
+    internal ModuleTreeViewItem(DisplayModuleInfo listEntry, ModuleTreeViewItem parent = null, Dependency import = null)
     {
         ListEntry = listEntry;
         ParentModule = parent;
-
         Module = new DisplayModuleInfo(import ?? listEntry.Data);
         Header = DataContext = Module;
-        warnings = parent?.warnings ?? new TreeWarnings();
-        warnings.Register(this);
 
-        // A missing export affects only the importer that requested it. Share the
-        // warning from that importer upwards, keeping this import's error local.
+        warnings = parent?.warnings ?? new TreeWarnings();
+        if (Module.Data.Image is { } image)
+        {
+            IsCycle = Ancestors().Contains(image);
+            warnings.Register(image, this);
+        }
+
+        // Missing symbols are errors only on the edge that requested them.
         if ((Module.HasErrors || HasChildErrors) && parent?.Module.Data.Image is { } importer)
             warnings.Report(importer);
     }
 
     public ModuleTreeViewItem ParentModule { get; }
+    internal bool IsCycle { get; }
     public DisplayModuleInfo ListEntry { get; }
     public DisplayModuleInfo Module { get; }
     public bool HasChildErrors => Module.HasChildErrors;
-    internal bool ChildrenLoaded => Module.Dependencies != null;
+    internal DependencyResult Dependencies { get; set; }
+    internal bool ChildrenLoaded => Dependencies != null;
 
-    internal static ModuleTreeViewItem FindListEntry(IEnumerable<ModuleTreeViewItem> nodes, DisplayModuleInfo entry)
-    {
-        // The list can already reflect an error from a branch that has not been expanded yet.
-        ModuleTreeViewItem fallback = null;
-        foreach (var node in nodes)
-        {
-            if (node.ListEntry != entry)
-                continue;
-            if (node.Module.HasErrors == entry.HasErrors)
-                return node;
-            fallback ??= node;
-        }
-        return fallback;
-    }
+    private void MarkChildError() => Module.HasChildErrors = ListEntry.HasChildErrors = true;
 
-    private void MarkChildError()
-    {
-        Module.Flags |= ModuleFlag.ChildrenError;
-        ListEntry.Flags |= ModuleFlag.ChildrenError;
-    }
+    internal static ModuleTreeViewItem FindListEntry(IEnumerable<ModuleTreeViewItem> nodes, DisplayModuleInfo entry) =>
+        nodes.FirstOrDefault(node => node.ListEntry == entry && node.Module.HasErrors == entry.HasErrors);
 
     internal IEnumerable<PeSnapshot> Ancestors()
     {
@@ -106,15 +92,24 @@ public sealed class ModuleTreeViewItem : TreeViewItem
             yield return node.Module.Data.Image;
     }
 
-    internal bool IsCycle => Ancestors().Contains(Module.Data.Image);
+    internal void SelectInTree()
+    {
+        for (var parent = ParentModule; parent != null; parent = parent.ParentModule)
+            parent.IsExpanded = true;
+
+        IsSelected = true;
+        BringIntoView();
+        Focus();
+    }
 }
 
 [INotifyPropertyChanged]
 public sealed partial class DependencyWindow : TabItem
 {
     private readonly string filename;
-    private readonly Dictionary<ModuleListKey, DisplayModuleInfo> modules = [];
-    private DependencyAnalysis analysis;
+    private readonly Dictionary<DependencyKey, DisplayModuleInfo> modules = [];
+    private DependencyGraph analysis;
+    private DisplayModuleInfo symbolSource;
     private bool warnedAboutAppV;
 
     [ObservableProperty]
@@ -128,8 +123,12 @@ public sealed partial class DependencyWindow : TabItem
     {
         InitializeComponent();
         ResizeElemGrid.DataContext = this;
+        DllTreeView.SelectedItemChanged += OnSymbolSourceChanged;
+        DllTreeView.GotKeyboardFocus += OnSymbolSourceChanged;
+        ModulesList.SelectionChanged += OnSymbolSourceChanged;
+        ModulesList.GotKeyboardFocus += OnSymbolSourceChanged;
         this.filename = Path.GetFullPath(filename);
-        Header = new CustomHeaderViewModel(Path.GetFileName(filename));
+        Header = Path.GetFileName(filename);
         WorkingDirectory = Path.GetDirectoryName(this.filename);
     }
 
@@ -144,9 +143,9 @@ public sealed partial class DependencyWindow : TabItem
         return PopulateTreeAsync(null, Settings.Default.RecursiveAnalysisByDefault ? RecursiveDepth : 1);
     }
 
-    private DisplayModuleInfo AddModule(ModuleData data)
+    private DisplayModuleInfo AddModule(Dependency data)
     {
-        var key = data.ListKey;
+        var key = data.Key;
         if (!modules.TryGetValue(key, out var module))
         {
             module = new DisplayModuleInfo(data);
@@ -161,7 +160,7 @@ public sealed partial class DependencyWindow : TabItem
     }
 
     private static int RecursiveDepth => Settings.Default.InfiniteDepth
-        ? DependencyTraversal.UnlimitedDepth : Math.Max(1, Settings.Default.TreeDepth);
+        ? DependencyGraph.UnlimitedDepth : Math.Max(1, Settings.Default.TreeDepth);
 
     private static bool CanAnalyze(ModuleTreeViewItem node) => node?.Module.Data.Image != null && !node.IsCycle;
 
@@ -179,7 +178,7 @@ public sealed partial class DependencyWindow : TabItem
             {
                 var folders = CustomSearchFolders;
                 var directory = WorkingDirectory;
-                analysis = await Task.Run(() => DependencyAnalysis.Open(filename, folders, directory));
+                analysis = await Task.Run(() => DependencyGraph.Open(filename, folders, directory));
                 if (analysis == null)
                 {
                     StatusBarMessage = File.Exists(filename)
@@ -194,7 +193,7 @@ public sealed partial class DependencyWindow : TabItem
 
             var image = start.Module.Data.Image;
             var ancestors = start.Ancestors().ToArray();
-            var results = await Task.Run(() => analysis.Analyze(image, depth, ancestors));
+            var results = await Task.Run(() => analysis.Analyze(image, depth, ancestors).ToArray());
             ApplyResults(start, results);
         }
         catch (Exception ex)
@@ -208,7 +207,8 @@ public sealed partial class DependencyWindow : TabItem
 
     private void ApplyResults(ModuleTreeViewItem start, IEnumerable<DependencyResult> results)
     {
-        // The walk visits parents first and only expands the first occurrence of each image.
+        // The graph visits each file once per walk. Populate the matching node
+        // within this branch, leaving other occurrences available for expansion.
         var nodes = new Dictionary<PeSnapshot, ModuleTreeViewItem> { [start.Module.Data.Image] = start };
         string error = null;
         foreach (var result in results)
@@ -248,13 +248,12 @@ public sealed partial class DependencyWindow : TabItem
             parent.Items.Add(node);
             if (data.CanExpand && !node.IsCycle)
             {
-                // Keep unvisited and repeated branches available for manual expansion.
                 node.Items.Add(new TreeViewItem { IsEnabled = false });
                 node.Expanded += ExpandOnDemand;
             }
         }
         parent.Expanded -= ExpandOnDemand;
-        parent.Module.Dependencies = parent.ListEntry.Dependencies = result;
+        parent.Dependencies = result;
     }
 
     private void ExpandOnDemand(object sender, RoutedEventArgs e)
@@ -275,23 +274,25 @@ public sealed partial class DependencyWindow : TabItem
         }
     }
 
-    private void OnModuleViewSelectedItemChanged(object sender, MouseButtonEventArgs e)
+    private void OnSymbolSourceChanged(object sender, RoutedEventArgs e)
     {
-        if (ModulesList.SelectedItem is DisplayModuleInfo selected)
-            UpdateLists(selected);
-    }
+        if (analysis == null)
+            return;
 
-    private void OnTreeViewSelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
-    {
-        var node = e.NewValue as ModuleTreeViewItem;
-        if (node?.ParentModule is { } parent)
-            UpdateLists(node.Module, parent.Module.Dependencies);
+        // Both views retain their selection. Returning focus to the same row must
+        // restore its symbols without expanding the tree or changing the module list.
+        var selected = ModulesList.SelectedItem as DisplayModuleInfo;
+        if (DllTreeView.SelectedItem is ModuleTreeViewItem node && (sender == DllTreeView || selected == null))
+            UpdateLists(node.Module, node.ParentModule?.Dependencies);
         else
-            UpdateLists(node?.ListEntry);
+            UpdateLists(selected);
     }
 
     private void UpdateLists(DisplayModuleInfo selected, DependencyResult parent = null)
     {
+        if (symbolSource == selected)
+            return;
+        symbolSource = selected;
         ImportList.Items.Clear();
         if (selected == null)
         {
@@ -299,23 +300,11 @@ public sealed partial class DependencyWindow : TabItem
             return;
         }
 
-        ExportList.SetExports(selected.Data.Exports);
+        ExportList.SetExports(selected.Data.Image?.Exports ?? []);
         if (parent != null)
             ImportList.SetImports(selected.Data, parent);
-        else if (selected.Data.Imports.Count > 0)
-            ShowImports(selected);
-    }
-
-    private void ShowImports(DisplayModuleInfo selected)
-    {
-        if (selected.Dependencies == null)
-        {
-            selected.Dependencies = analysis.GetDependencies(selected.Data.Image);
-            foreach (var module in selected.Dependencies.ListedNativeImports)
-                AddModule(module);
-            ModulesList.RefreshFilter();
-        }
-        ImportList.SetRootImports(selected.Dependencies);
+        else if (selected.Data.Image is { Imports.Count: > 0 } image)
+            ImportList.SetRootImports(analysis.GetDependencies(image));
     }
 
     [RelayCommand]
@@ -327,7 +316,10 @@ public sealed partial class DependencyWindow : TabItem
     private void SetExpanded(bool expanded)
     {
         foreach (var node in EnumerateNodes())
-            node.IsExpanded = expanded;
+        {
+            if (node.HasItems)
+                node.IsExpanded = expanded;
+        }
     }
 
     private IEnumerable<ModuleTreeViewItem> EnumerateNodes()
@@ -343,19 +335,8 @@ public sealed partial class DependencyWindow : TabItem
     }
 
     [RelayCommand]
-    private void FindModuleInTree(DisplayModuleInfo module)
-    {
-        var node = ModuleTreeViewItem.FindListEntry(EnumerateNodes(), module);
-        if (node == null)
-            return;
-
-        for (var parent = node.ParentModule; parent != null; parent = parent.ParentModule)
-            parent.IsExpanded = true;
-
-        node.IsSelected = true;
-        node.BringIntoView();
-        node.Focus();
-    }
+    private void FindModuleInTree(DisplayModuleInfo module) =>
+        ModuleTreeViewItem.FindListEntry(EnumerateNodes(), module)?.SelectInTree();
 
     [RelayCommand]
     private void FindModuleInList(DisplayModuleInfo module)

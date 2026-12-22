@@ -3,77 +3,7 @@
                     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
                     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
                     xmlns:local="clr-namespace:Dependencies"
-                    xmlns:properties="clr-namespace:Dependencies.Properties"
                     mc:Ignorable="d">
-  <!-- Style for the Clear Button -->
-  <Style x:Key="ClearButtonStyle"
-         TargetType="{x:Type Button}">
-    <Setter Property="BorderBrush"
-            Value="Transparent" />
-    <Setter Property="Background"
-            Value="Transparent" />
-    <Setter Property="Template">
-      <Setter.Value>
-        <ControlTemplate TargetType="{x:Type Button}">
-          <Border x:Name="border"
-                  CornerRadius="2"
-                  Background="{TemplateBinding Background}"
-                  BorderThickness="1"
-                  BorderBrush="{TemplateBinding BorderBrush}"
-                  Width="16"
-                  Height="16"
-                  SnapsToDevicePixels="True">
-            <Grid Width="8"
-                  Height="8"
-                  HorizontalAlignment="Center"
-                  VerticalAlignment="Center">
-              <Path x:Name="path1"
-                    Stroke="#ADADAD"
-                    Data="M0,0 L8,8"
-                    StrokeThickness="2" />
-              <Path x:Name="path2"
-                    Stroke="#ADADAD"
-                    Data="M8,0 L0,8"
-                    StrokeThickness="2" />
-            </Grid>
-          </Border>
-          <ControlTemplate.Triggers>
-            <Trigger Property="IsMouseOver"
-                     Value="True">
-              <Setter Property="BorderBrush"
-                      Value="#ADADAD" />
-              <Setter Property="Background"
-                      Value="WhiteSmoke" />
-              <Setter Property="Stroke"
-                      TargetName="path1"
-                      Value="DarkRed" />
-              <Setter Property="Stroke"
-                      TargetName="path2"
-                      Value="DarkRed" />
-            </Trigger>
-            <Trigger Property="IsPressed"
-                     Value="True">
-              <Setter Property="Background">
-                <Setter.Value>
-                  <LinearGradientBrush EndPoint="0,1"
-                                       StartPoint="0,0">
-                    <GradientStop Color="#FFADADAD"
-                                  Offset="0" />
-                    <GradientStop Color="White"
-                                  Offset="0.5" />
-                    <GradientStop Color="White"
-                                  Offset="1" />
-                  </LinearGradientBrush>
-                </Setter.Value>
-              </Setter>
-            </Trigger>
-          </ControlTemplate.Triggers>
-        </ControlTemplate>
-      </Setter.Value>
-    </Setter>
-  </Style>
-
-
   <BooleanToVisibilityConverter x:Key="BooleanToVisibility" />
   <Style x:Key="LeftAlignHeader"
          TargetType="{x:Type GridViewColumnHeader}">
@@ -86,8 +16,6 @@
          TargetType="{x:Type ListViewItem}">
     <Setter Property="HorizontalContentAlignment"
             Value="Stretch" />
-    <Setter Property="FontFamily"
-            Value="{Binding Source={x:Static properties:Settings.Default}, Path=Font, Mode=OneWay}" />
     <!-- A ContextMenu has its own visual tree. Keep its owning list available through PlacementTarget. -->
     <Setter Property="Tag" Value="{Binding RelativeSource={RelativeSource AncestorType=local:DependencyCustomListView}}" />
     <Setter Property="ContextMenu"
@@ -105,29 +33,24 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="{x:Type local:DependencyCustomListView}">
-          <Border x:Name="_Border"
-                  Background="White"
-                  BorderBrush="#FF828790"
-                  BorderThickness="1,1,1,1">
-            <Grid x:Name="_Grid"
-                  SnapsToDevicePixels="true">
-
+          <Border Background="{TemplateBinding Background}"
+                  BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}">
+            <Grid SnapsToDevicePixels="True">
               <Grid.RowDefinitions>
-                <RowDefinition Height="46*" />
-                <RowDefinition Height="auto"
-                               MaxHeight="25" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
               </Grid.RowDefinitions>
 
               <ScrollViewer Style="{DynamicResource {x:Static GridView.GridViewScrollViewerStyleKey}}">
-                <ItemsPresenter x:Name="ContentsItems"
-                                Grid.Row="0" />
+                <ItemsPresenter />
               </ScrollViewer>
 
-
-              <DockPanel Grid.Row="1" Height="25"
+              <DockPanel Grid.Row="1"
                          Visibility="{Binding IsSearchVisible, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource BooleanToVisibility}}">
                 <Label Target="{Binding ElementName=SearchBox}">Search</Label>
-                <Button DockPanel.Dock="Right" Style="{StaticResource ClearButtonStyle}"
+                <Button DockPanel.Dock="Right" Content="×" MinWidth="20"
+                        ToolTip="Clear search" AutomationProperties.Name="Clear search"
                         Command="{Binding ClearFilterCommand, RelativeSource={RelativeSource TemplatedParent}}" />
                 <TextBox x:Name="SearchBox" VerticalContentAlignment="Center"
                          Text="{Binding FilterText, RelativeSource={RelativeSource TemplatedParent}, UpdateSourceTrigger=PropertyChanged, Delay=40}" />

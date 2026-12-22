@@ -49,12 +49,6 @@ public sealed class BinaryCache(PeReadOptions options = PeReadOptions.Full, stri
         return image;
     }
 
-    public ModuleResolution ResolveModule(string moduleName)
-    {
-        var root = GetBinary(Path.Combine(Environment.SystemDirectory, "ntdll.dll"));
-        return root == null ? ModuleResolution.Missing : new ModuleResolver(this, root).ResolveImport(moduleName);
-    }
-
     public static bool MatchesImport(PeExport export, string name, int ordinal, bool byOrdinal) =>
         byOrdinal ? export.Ordinal == ordinal : export.Name == name || export.ForwardedName == name;
 

@@ -30,6 +30,16 @@ public sealed class ApiSetSchemaTests
         Assert.That(schema.Lookup("api-ms-win-core-file-l1-10-0"), Is.Null);
     }
 
+    [TestCase("apisetschema.v2.dll", "ms-win-core-handle-l1-1-0")]
+    [TestCase("apisetschema.v4.dll", "ms-win-core-handle-l1-1-0")]
+    [TestCase("apisetschema.v6.dll", "api-ms-win-core-handle-l1-1-0")]
+    public void EnumeratesContractAndHost(string fileName, string contract)
+    {
+        var image = PeSnapshot.Read(TestEnvironment.TestDataPath(fileName), PeReadOptions.ApiSetSchema);
+        var entry = image.ApiSetSchema.GetAll().Single(pair => pair.Key == contract);
+        Assert.That(entry.Value, Is.EqualTo(new[] { "kernelbase.dll" }));
+    }
+
     [TestCase("apisetschema.v2.dll")]
     [TestCase("apisetschema.v4.dll")]
     [TestCase("apisetschema.v6.dll")]

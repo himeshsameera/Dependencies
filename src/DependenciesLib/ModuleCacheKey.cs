@@ -20,6 +20,5 @@ public readonly record struct ModuleCacheKey
     public override int GetHashCode() =>
         (Comparer.GetHashCode(Name ?? string.Empty), Comparer.GetHashCode(Filepath ?? string.Empty)).GetHashCode();
 
-    // The CLI uses these strings as keys in its JSON module dictionary.
     public override string ToString() => $"({Name}, {Filepath})";
 }

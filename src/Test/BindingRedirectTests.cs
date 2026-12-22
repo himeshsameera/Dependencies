@@ -57,14 +57,15 @@ public sealed class BindingRedirectTests
         var plugin = Path.ChangeExtension(host, ".dll");
         WriteImporter(plugin);
         var root = cache.GetBinary(host);
-        var resolver = new ManagedAssemblySearch(cache, root);
+        var resolver = new ModuleResolver(cache, root);
         var request = root.AssemblyReferences.Single(r => r.Name == library.GetName().Name);
-        Assert.That(resolver.Resolve(request)?.AssemblyFullName, Is.EqualTo(library.FullName));
+        Assert.That(resolver.ResolveAssembly(root, request).Module?.AssemblyFullName, Is.EqualTo(library.FullName));
         Assert.That(request.Version, Is.EqualTo(new Version(1, 0, 0, 0)));
 
-        var (reference, resolved) = resolver.ResolveReferences(cache.GetBinary(plugin))
-            .Single(pair => pair.Reference.Name == request.Name);
-        Assert.That(resolved?.AssemblyFullName, Is.EqualTo(library.FullName));
+        var importer = cache.GetBinary(plugin);
+        var reference = importer.AssemblyReferences.Single(r => r.Name == request.Name);
+        var resolved = resolver.ResolveAssembly(importer, reference);
+        Assert.That(resolved.Module?.AssemblyFullName, Is.EqualTo(library.FullName));
         Assert.That(reference.Version, Is.EqualTo(request.Version));
     }
 

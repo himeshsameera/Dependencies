@@ -11,7 +11,7 @@ namespace Dependencies.Test;
 public sealed class DependencyAnalysisTests
 {
     private string directory;
-    private DependencyAnalysis analysis;
+    private DependencyGraph analysis;
 
     [SetUp]
     public void SetUp()
@@ -27,13 +27,13 @@ public sealed class DependencyAnalysisTests
         Write("Right", "Shared");
         Write("Shared", "Deep");
         Write("Deep", "Left", "Missing");
-        analysis = DependencyAnalysis.Open(Path.Combine(directory, "Root.dll"), [], directory);
+        analysis = DependencyGraph.Open(Path.Combine(directory, "Root.dll"), [], directory);
     }
 
     [TearDown]
     public void TearDown() => Directory.Delete(directory, recursive: true);
 
-    private static ModuleData Import(DependencyResult result, string name) =>
+    private static Dependency Import(DependencyResult result, string name) =>
         result.Imports.Single(module => module.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
 
     [Test]
@@ -54,14 +54,14 @@ public sealed class DependencyAnalysisTests
         "TaskDialogIndirect\0"u8.CopyTo(bytes[bytes.IndexOf("QueryPerformanceCounter"u8)..]);
         File.WriteAllBytes(Path.Combine(directory, "Plugin.dll"), image);
 
-        var app = DependencyAnalysis.Open(host, [], directory);
+        var app = DependencyGraph.Open(host, [], directory);
         var direct = app.GetDependencies(app.Root.Image);
         var plugin = app.GetDependencies(Import(direct, "Plugin.dll").Image);
         var controls = plugin.NativeImports["COMCTL32.dll"];
         var requested = plugin.Image.Imports.Single(dll => dll.Name == "COMCTL32.dll").ImportList.Single();
         Assert.That(requested.Name, Is.EqualTo("TaskDialogIndirect"));
         Assert.That(plugin.IsFound(requested), Is.True);
-        Assert.That(controls.Location, Is.EqualTo(ModuleSearchStrategy.SxS));
+        Assert.That(controls.Resolution.Strategy, Is.EqualTo(ModuleSearchStrategy.SxS));
         Assert.That(controls.Filepath, Does.Contain(assembly).IgnoreCase);
         Assert.That(controls.Flags.HasFlag(ModuleFlag.MissingImports), Is.False);
         Assert.That(Import(direct, "COMCTL32.dll").Filepath,
@@ -80,7 +80,7 @@ public sealed class DependencyAnalysisTests
             stream.WriteByte(0); // Corrupt the CLR metadata signature, leaving the native startup stub intact.
         }
 
-        var library = DependencyAnalysis.Open(path, [], directory);
+        var library = DependencyGraph.Open(path, [], directory);
         var result = library.Analyze(library.Root.Image, 1).Single();
         Assert.That(result.Error, Does.Contain("CLR metadata").And.Contain(path));
         Assert.That(Import(result, "mscoree.dll"), Is.SameAs(result.NativeImports["mscoree.dll"]));
@@ -100,22 +100,24 @@ public sealed class DependencyAnalysisTests
     {
         var path = Path.Combine(directory, "Part.netmodule");
         ManagedTestImage.Write(path, Machine.Amd64, references: ["Shared"], netmodule: true);
-        var part = DependencyAnalysis.Open(path, [], directory);
+        var part = DependencyGraph.Open(path, [], directory);
         var result = part.GetDependencies(part.Root.Image);
         Assert.That(result.Image.AssemblyName, Is.Null);
         Assert.That(result.Error, Is.Null);
         Assert.That(Import(result, "Shared.dll").Filepath, Is.EqualTo(Path.Combine(directory, "Shared.dll")));
     }
 
-    [Test]
-    public void ClrPhlibResolvesItsManagedReferencesWhenSharedByTheGuiAndCli()
+    [TestCase("Dependencies.dll")]
+    [TestCase("DependenciesGui.dll")]
+    public void ClrPhlibResolvesItsManagedReferencesUsingTheRootApplication(string application)
     {
         var folder = TestContext.CurrentContext.TestDirectory;
-        var library = DependencyAnalysis.Open(Path.Combine(folder, "ClrPhlib.dll"), [], folder);
-        var result = library.GetDependencies(library.Root.Image);
+        var graph = DependencyGraph.Open(Path.Combine(folder, application));
+        var direct = graph.GetDependencies(graph.Root.Image);
+        var result = graph.GetDependencies(Import(direct, "ClrPhlib.dll").Image);
 
         Assert.That(result.Error, Is.Null);
-        var assemblies = result.Imports.Where(module => module.Location == ModuleSearchStrategy.ClrAssembly);
+        var assemblies = result.Imports.Where(module => module.Resolution.Strategy == ModuleSearchStrategy.ClrAssembly);
         Assert.That(assemblies.Select(module => module.Image.AssemblyName),
             Is.SupersetOf(result.Image.AssemblyReferences.Select(reference => reference.Name)));
 
@@ -129,7 +131,7 @@ public sealed class DependencyAnalysisTests
     public void SystemDataProviderForwardersDoNotReportMissingDependencies()
     {
         var runtime = Path.GetDirectoryName(typeof(object).Assembly.Location);
-        var library = DependencyAnalysis.Open(Path.Combine(runtime, "System.Data.dll"), [], runtime);
+        var library = DependencyGraph.Open(Path.Combine(runtime, "System.Data.dll"), [], runtime);
         var result = library.GetDependencies(library.Root.Image);
 
         Assert.That(result.Error, Is.Null);
@@ -137,8 +139,8 @@ public sealed class DependencyAnalysisTests
         {
             Assert.That(result.Image.AssemblyReferences.Single(reference => reference.Name == name).IsForwarderOnly, Is.True);
             var provider = Import(result, name);
-            Assert.That(provider.Location, Is.EqualTo(ModuleSearchStrategy.UnresolvedTypeForwarder));
-            Assert.That(provider.Flags.HasFlag(ModuleFlag.NotFound), Is.False);
+            Assert.That(provider.Resolution.Status, Is.EqualTo(ResolutionStatus.UnresolvedTypeForwarder));
+            Assert.That(provider.Resolution.Strategy, Is.Null);
         }
         Assert.That(Import(result, "System.Data.Common.dll").Filepath,
             Is.EqualTo(Path.Combine(runtime, "System.Data.Common.dll")).IgnoreCase);
@@ -165,12 +167,12 @@ public sealed class DependencyAnalysisTests
                 ForwardTo("UsedByResource"), 0);
         });
 
-        var library = DependencyAnalysis.Open(path, [], directory);
+        var library = DependencyGraph.Open(path, [], directory);
         var result = library.GetDependencies(library.Root.Image);
         Assert.That(result.Error, Is.Null);
         Assert.That(Import(result, "Shared.dll").Filepath, Is.EqualTo(Path.Combine(directory, "Shared.dll")));
         foreach (var name in new[] { "System.Data.Odbc", "UsedByType", "UsedByResource" })
-            Assert.That(Import(result, name).Location, Is.EqualTo(ModuleSearchStrategy.NOT_FOUND));
+            Assert.That(Import(result, name).Resolution.Status, Is.EqualTo(ResolutionStatus.Missing));
     }
 
     [Test]
@@ -183,7 +185,7 @@ public sealed class DependencyAnalysisTests
         // The weak reference finds the private file. The strong reference binds to the runtime.
         ManagedTestImage.Write(host, Machine.Amd64, major: 4, references: ["mscorlib", "System", "System"],
             strongReferences: [new("System, Version=4.0.0.0, PublicKeyToken=b77a5c561934e089")]);
-        var library = DependencyAnalysis.Open(host, [], directory);
+        var library = DependencyGraph.Open(host, [], directory);
         var results = library.Analyze(library.Root.Image, 2);
         var paths = results.First().Imports.Where(module => module.Name == "System.dll").Select(module => module.Filepath);
         Assert.That(paths, Is.EquivalentTo(new[] { local, framework }).IgnoreCase);
@@ -198,10 +200,10 @@ public sealed class DependencyAnalysisTests
         ManagedTestImage.Write(host, Machine.Amd64, references: ["Helper"], imports: ["helper"]);
         File.Copy(TestEnvironment.TestDataPath("DevicePairingFolder.dll"), native);
 
-        var library = DependencyAnalysis.Open(host, [], directory);
+        var library = DependencyGraph.Open(host, [], directory);
         var result = library.GetDependencies(library.Root.Image);
         Assert.That(result.Error, Is.Null);
-        Assert.That(result.Imports.Single(module => module.IsAssemblyReference).Location, Is.EqualTo(ModuleSearchStrategy.NOT_FOUND));
+        Assert.That(result.Imports.Single(module => module.IsAssemblyReference).Resolution.Status, Is.EqualTo(ResolutionStatus.Missing));
         Assert.That(result.Imports.Single(module => !module.IsAssemblyReference).Filepath, Is.EqualTo(native).IgnoreCase);
     }
 
@@ -211,14 +213,14 @@ public sealed class DependencyAnalysisTests
     {
         var host = Path.Combine(directory, "Host.dll");
         ManagedTestImage.Write(host, Machine.Amd64, references: [reference, reference], imports: [import, import.ToUpperInvariant()]);
-        var library = DependencyAnalysis.Open(host, [], directory);
+        var library = DependencyGraph.Open(host, [], directory);
         var result = library.GetDependencies(library.Root.Image);
 
         Assert.That(result.Error, Is.Null);
         var assembly = result.Imports.Single(module => module.IsAssemblyReference);
         var native = result.Imports.Single(module => !module.IsAssemblyReference);
         Assert.That(assembly.Filepath, Is.EqualTo(native.Filepath));
-        Assert.That(assembly.ListKey, Is.Not.EqualTo(native.ListKey));
+        Assert.That(assembly.Key, Is.Not.EqualTo(native.Key));
     }
 
     [Test]
@@ -227,7 +229,7 @@ public sealed class DependencyAnalysisTests
         var host = Path.Combine(directory, "Host.dll");
         // The I386 startup stub also imports mscoree.dll through the PE import table.
         ManagedTestImage.Write(host, Machine.I386, imports: ["MSCOREE.DLL"]);
-        var library = DependencyAnalysis.Open(host, [], directory);
+        var library = DependencyGraph.Open(host, [], directory);
         var result = library.GetDependencies(library.Root.Image);
         Assert.That(result.Error, Is.Null);
         Assert.That(Import(result, "mscoree.dll"), Is.SameAs(result.NativeImports["mscoree.dll"]));
@@ -244,10 +246,10 @@ public sealed class DependencyAnalysisTests
         ManagedTestImage.Write(Path.Combine(directory, "X86.netmodule"),
             flags: CorFlags.ILOnly | CorFlags.Requires32Bit, netmodule: true,
             references: ["mscorlib", "OnlyX86"], imports: ["OnlyX86.dll"]);
-        var library = DependencyAnalysis.Open(host, [], directory);
+        var library = DependencyGraph.Open(host, [], directory);
         var result = library.GetDependencies(library.Root.Image);
         Assert.That(Import(result, "Part.netmodule").Image, Is.Not.Null);
-        Assert.That(Import(result, "X86.netmodule").Location, Is.EqualTo(ModuleSearchStrategy.ArchitectureMismatch));
+        Assert.That(Import(result, "X86.netmodule").Resolution.Status, Is.EqualTo(ResolutionStatus.ArchitectureMismatch));
         Assert.That(Import(result, "X86.netmodule").Image, Is.Null);
         Assert.That(result.Image.MscorlibVersion, Is.Null);
         Assert.That(result.Imports.Select(module => module.Name),
@@ -262,20 +264,20 @@ public sealed class DependencyAnalysisTests
         ManagedTestImage.Write(host, Machine.Amd64, files:
             [("Missing.netmodule", true), ("Part.netmodule", true), ("Data.bin", false)]);
         ManagedTestImage.Write(part, Machine.Amd64, netmodule: true);
-        var library = DependencyAnalysis.Open(host, [], directory);
+        var library = DependencyGraph.Open(host, [], directory);
         var result = library.GetDependencies(library.Root.Image);
         Assert.That(result.Imports.Select(module => module.Name),
             Is.EquivalentTo(new[] { "Part.netmodule", "Missing.netmodule" }));
         Assert.That(Import(result, "Part.netmodule").Filepath, Is.EqualTo(part));
-        Assert.That(Import(result, "Missing.netmodule").Flags.HasFlag(ModuleFlag.NotFound), Is.True);
+        Assert.That(Import(result, "Missing.netmodule").Resolution.Status, Is.EqualTo(ResolutionStatus.Missing));
 
         var consumer = Path.Combine(directory, "Consumer.dll");
         ManagedTestImage.Write(consumer, Machine.Amd64, references: ["Host"]);
-        var app = DependencyAnalysis.Open(consumer, [], directory);
+        var app = DependencyGraph.Open(consumer, [], directory);
         var direct = app.GetDependencies(app.Root.Image);
         Assert.That(direct.Imports.Single().Name, Is.EqualTo("Host.dll"));
         var nested = app.GetDependencies(direct.Imports.Single().Image);
-        Assert.That(Import(nested, "Missing.netmodule").Flags.HasFlag(ModuleFlag.NotFound), Is.True);
+        Assert.That(Import(nested, "Missing.netmodule").Resolution.Status, Is.EqualTo(ResolutionStatus.Missing));
     }
 
     [TestCase(false)]
@@ -296,7 +298,7 @@ public sealed class DependencyAnalysisTests
         ManagedTestImage.Write(Path.Combine(directory, "Shared.dll"), Machine.Amd64, major: 4);
         ManagedTestImage.Write(Path.Combine(plugins.FullName, "Bridge.dll"), Machine.Amd64, flags: 0,
             major: 4, references: ["mscorlib", "System", "Shared"]);
-        var native = DependencyAnalysis.Open(host, [], directory);
+        var native = DependencyGraph.Open(host, [], directory);
         var bridge = native.GetDependencies(native.Root.Image).NativeImports["KERNEL32.dll"].Image;
         var result = native.GetDependencies(bridge);
         Assert.That(result.Error, Is.Null);
@@ -316,7 +318,7 @@ public sealed class DependencyAnalysisTests
     {
         const string host = "PresentationHost_cor3.dll";
         var path = typeof(System.Windows.DependencyObject).Assembly.Location;
-        var wpf = DependencyAnalysis.Open(path, [directory], directory);
+        var wpf = DependencyGraph.Open(path, [directory], directory);
         var result = wpf.GetDependencies(wpf.Root.Image);
         Assert.That(result.Error, Is.Null);
         Assert.That(result.Imports.Select(module => module.Name), Does.Not.Contain(host).IgnoreCase);
@@ -324,7 +326,7 @@ public sealed class DependencyAnalysisTests
 
         var supplied = Path.Combine(directory, host);
         File.Copy(Path.Combine(Path.GetDirectoryName(path), "PresentationNative_cor3.dll"), supplied);
-        wpf = DependencyAnalysis.Open(path, [directory], directory);
+        wpf = DependencyGraph.Open(path, [directory], directory);
         Assert.That(Import(wpf.GetDependencies(wpf.Root.Image), host).Filepath, Is.EqualTo(supplied).IgnoreCase);
     }
 
@@ -335,9 +337,9 @@ public sealed class DependencyAnalysisTests
         const string host = "PresentationHost_cor3.dll";
         var path = Path.Combine(directory, file);
         ManagedTestImage.Write(path, Machine.Amd64, imports: [host]);
-        var library = DependencyAnalysis.Open(path, [], directory);
+        var library = DependencyGraph.Open(path, [], directory);
         var result = library.GetDependencies(library.Root.Image);
-        Assert.That(Import(result, host).Flags.HasFlag(ModuleFlag.NotFound), Is.True);
+        Assert.That(Import(result, host).Resolution.Status, Is.EqualTo(ResolutionStatus.Missing));
     }
 
     [Test]
@@ -361,18 +363,18 @@ public sealed class DependencyAnalysisTests
     public void UnlimitedTraversalVisitsSharedAndCyclicImportsOnceAndKeepsMissingModules()
     {
         var root = analysis.Root.Image;
-        var results = analysis.Analyze(root, DependencyTraversal.UnlimitedDepth);
+        var results = analysis.Analyze(root, DependencyGraph.UnlimitedDepth);
         Assert.That(results.Select(result => result.Image.AssemblyName),
             Is.EquivalentTo(new[] { "Root", "Left", "Right", "Middle", "Shared", "Deep" }));
         var deep = results.Single(result => result.Image.AssemblyName == "Deep");
-        Assert.That(Import(deep, "Missing").Flags.HasFlag(ModuleFlag.NotFound), Is.True);
+        Assert.That(Import(deep, "Missing").Resolution.Status, Is.EqualTo(ResolutionStatus.Missing));
     }
 
     [Test]
     public void NativeSymbolMatchesAreCachedWithTheImporter()
     {
         var path = TestEnvironment.TestDataPath("DevicePairingFolder.dll");
-        var native = DependencyAnalysis.Open(path, [], Path.GetDirectoryName(path));
+        var native = DependencyGraph.Open(path, [], Path.GetDirectoryName(path));
         var result = native.Analyze(native.Root.Image, 1).Single();
         Assert.That(result.Error, Is.Null);
         Assert.That(native.GetDependencies(native.Root.Image), Is.SameAs(result));
@@ -381,7 +383,7 @@ public sealed class DependencyAnalysisTests
         foreach (var descriptor in result.Image.Imports)
         {
             var module = result.NativeImports[descriptor.Name];
-            var matches = BinaryCache.LookupImports(descriptor, module.Exports);
+            var matches = BinaryCache.LookupImports(descriptor, module.Image?.Exports ?? []);
             Assert.That(descriptor.ImportList.Select(result.IsFound),
                 Is.EqualTo(matches.Select(item => item.Found)), descriptor.Name);
         }

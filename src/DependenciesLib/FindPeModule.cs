@@ -15,14 +15,8 @@ public enum ModuleSearchStrategy
     AppInitDLL = 8,
     Fullpath = 9,
     ClrAssembly = 10,
-    ApiSetWithoutHost = 11,
     ClrRuntime = 12,
-    ArchitectureMismatch = 13,
-    OptionalClrImport = 14,
-    UnresolvedTypeForwarder = 15,
-
-    UserDefined = 0xfe,
-    NOT_FOUND = 0xff
+    UserDefined = 0xfe
 }
 
 /// <summary>
@@ -89,24 +83,12 @@ public static class FindPe
 
     public static string GetTargetProcessor(PeSnapshot root)
     {
-        if (root.IsAnyCpu)
-        {
-            try
-            {
-                var file = new FileInfo(root.Filepath);
-                if (GetInstalledFramework(file.FullName).Processor is { } processor)
-                    return processor;
+        if (!root.IsAnyCpu)
+            return root.Processor;
 
-                var configs = ManagedAssemblySearch.FindRuntimeConfigs(file, out var install);
-                if (configs.Length > 0 || install != null || file.Extension.Equals(".exe", StringComparison.OrdinalIgnoreCase))
-                    return ManagedAssemblySearch.GetCommonHostProcessor(file, configs, install) ?? root.Processor;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // Fall back to the PE header when the runtime configuration cannot be read.
-            }
-        }
-        return root.Processor;
+        return GetInstalledFramework(root.Filepath).Processor
+            ?? ManagedAssemblySearch.GetHostProcessor(new FileInfo(root.Filepath))
+            ?? root.Processor;
     }
 
     public static string GetSystemPath(string processor) => processor switch
@@ -159,7 +141,7 @@ public static class FindPe
         if ((moduleName.Equals("mscorwks.dll", StringComparison.OrdinalIgnoreCase) ||
              moduleName.Equals("fusion.dll", StringComparison.OrdinalIgnoreCase)) &&
             declaringAssembly.GetMscorlibVersion(processorArch)?.Major == 2 &&
-            ManagedAssemblySearch.FindRuntimeConfigs(new FileInfo(declaringAssembly.Filepath), out _).Length == 0)
+            ManagedAssemblySearch.FindRuntimeConfig(new FileInfo(declaringAssembly.Filepath)).Config == null)
             return GetFrameworkDirectory(processorArch, useClr2: true);
 
         var path = declaringAssembly.Filepath;

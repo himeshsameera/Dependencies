@@ -10,52 +10,14 @@ using System.Windows;
 
 namespace Dependencies;
 
-internal readonly record struct ModuleListKey(ModuleCacheKey Module, bool IsAssemblyReference,
-    ModuleSearchStrategy? UnresolvedStrategy, string FailedHost);
-
-// Only managed data crosses from analysis to the UI. No PE mapping is retained.
-internal sealed class ModuleData
+internal static class DependencyLabels
 {
-    public ModuleData(string name, PeSnapshot image, ModuleSearchStrategy location, ModuleFlag flags = 0,
-        string importerPath = null, bool isAssemblyReference = false)
+    public static string FormatLabel(this Dependency dependency, string name, bool delayLoad) => dependency.Resolution.Status switch
     {
-        Name = name;
-        Location = image == null && location is not (ModuleSearchStrategy.ArchitectureMismatch
-            or ModuleSearchStrategy.ApiSetWithoutHost or ModuleSearchStrategy.UnresolvedTypeForwarder)
-            ? ModuleSearchStrategy.NOT_FOUND : location;
-        Image = image;
-        IsAssemblyReference = isAssemblyReference;
-        Flags = Location == ModuleSearchStrategy.NOT_FOUND ? flags | ModuleFlag.NotFound : flags;
-
-        // Show the host even when its DLL could not be found.
-        if (!isAssemblyReference && (location == ModuleSearchStrategy.ApiSetSchema || image == null))
-            Host = ModuleResolver.LookupApiSetLibrary(name, importerPath);
-    }
-
-    public string Name { get; }
-    public string Host { get; }
-    public PeSnapshot Image { get; }
-    public string Filepath => Image?.Filepath;
-    public PeProperties Properties => Image?.Properties;
-    public IReadOnlyList<PeImportDll> Imports => Image?.Imports ?? [];
-    public IReadOnlyList<PeExport> Exports => Image?.Exports ?? [];
-    public bool IsClr => Image?.IsClr == true;
-    public bool CanExpand => Imports.Count > 0 || IsClr;
-    public bool IsAssemblyReference { get; }
-    public ModuleSearchStrategy Location { get; }
-    public ModuleFlag Flags { get; set; }
-
-    // Keep managed bindings separate from native lookups, including when both fail.
-    // Unresolved imports can have different causes or API set hosts even when their names match.
-    public ModuleListKey ListKey => new(new ModuleCacheKey(Name, Filepath), IsAssemblyReference,
-        Filepath == null ? Location : null, Filepath == null ? Host?.ToUpperInvariant() : null);
-
-    public string FormatLabel(string name, bool delayLoad) => Location switch
-    {
-        ModuleSearchStrategy.ArchitectureMismatch => $"{name} (architecture mismatch)",
-        ModuleSearchStrategy.ApiSetWithoutHost => $"{name} (optional, no API set host)",
-        ModuleSearchStrategy.UnresolvedTypeForwarder => $"{name} (forwarded types only)",
-        ModuleSearchStrategy.NOT_FOUND when delayLoad => $"{name} (missing, delay-loaded)",
+        ResolutionStatus.ArchitectureMismatch => $"{name} (architecture mismatch)",
+        ResolutionStatus.ApiSetWithoutHost => $"{name} (optional, no API set host)",
+        ResolutionStatus.UnresolvedTypeForwarder => $"{name} (forwarded types only)",
+        ResolutionStatus.Missing when delayLoad => $"{name} (missing, delay-loaded)",
         _ => name
     };
 }
@@ -63,12 +25,11 @@ internal sealed class ModuleData
 public sealed partial class DisplayModuleInfo : ObservableObject, IFilterable
 {
     private const ModuleFlag ImportErrors = ModuleFlag.MissingImports | ModuleFlag.UnreadableImports;
-    internal ModuleData Data { get; }
-    internal DependencyResult Dependencies { get; set; }
-    private PeProperties Image => Data.Properties;
+    internal Dependency Data { get; }
+    private PeProperties Image => Data.Image?.Properties;
     private PeTypes? ImageType => (PeTypes?)Image?.Characteristics & (PeTypes.Dll | PeTypes.Executable);
 
-    internal DisplayModuleInfo(ModuleData data)
+    internal DisplayModuleInfo(Dependency data)
     {
         Data = data;
         Flags = data.Flags;
@@ -86,7 +47,7 @@ public sealed partial class DisplayModuleInfo : ObservableObject, IFilterable
         nameof(HasErrors), nameof(ModuleLabel))]
     private ModuleFlag flags;
 
-    internal void IncludeImport(ModuleData import)
+    internal void IncludeImport(Dependency import)
     {
         // The list shows errors from any importer. A required import takes precedence over a delayed one.
         Flags |= import.Flags & ImportErrors;
@@ -96,15 +57,18 @@ public sealed partial class DisplayModuleInfo : ObservableObject, IFilterable
 
     private bool IsUnresolvedDelayLoad => Data.Image == null && Flags.HasFlag(ModuleFlag.DelayLoad);
     public bool HasErrors => Data.Image == null
-        ? !IsUnresolvedDelayLoad && Location != ModuleSearchStrategy.UnresolvedTypeForwarder
+        ? !IsUnresolvedDelayLoad && Data.Resolution.Status != ResolutionStatus.UnresolvedTypeForwarder
         : (Flags & ImportErrors) != 0;
-    internal bool HasChildErrors => Flags.HasFlag(ModuleFlag.ChildrenError);
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Status), nameof(TreeStatusIcon))]
+    private bool hasChildErrors;
 
     public IconKind? Icon => ImageType switch
     {
         null => null,
         _ when Filepath.EndsWith(".sys", StringComparison.OrdinalIgnoreCase) => IconKind.Driver,
-        _ when Data.IsClr => IconKind.Assembly,
+        _ when Data.Image.IsClr => IconKind.Assembly,
         PeTypes.Dll or (PeTypes.Dll | PeTypes.Executable) => IconKind.Dll,
         PeTypes.Executable => IconKind.Executable,
         _ => IconKind.Binary
@@ -112,7 +76,7 @@ public sealed partial class DisplayModuleInfo : ObservableObject, IFilterable
 
     public IconKind? StatusIcon => Flags switch
     {
-        _ when Location == ModuleSearchStrategy.UnresolvedTypeForwarder => IconKind.Forwarded,
+        _ when Data.Resolution.Status == ResolutionStatus.UnresolvedTypeForwarder => IconKind.Forwarded,
         _ when Data.Image == null || (Flags & (ImportErrors | ModuleFlag.SXSManifestError)) != 0 => IconKind.Missing,
         _ when Flags.HasFlag(ModuleFlag.DelayLoad) => IconKind.DelayLoad,
         _ => null
@@ -128,13 +92,13 @@ public sealed partial class DisplayModuleInfo : ObservableObject, IFilterable
         get
         {
             var path = Settings.Default.FullPath ? Filepath : null;
-            return string.IsNullOrEmpty(Data.Host) ? path ?? Data.Name : $"{Data.Name} -> {path ?? Data.Host}";
+            return string.IsNullOrEmpty(Data.Resolution.Host) ? path ?? Data.Name : $"{Data.Name} -> {path ?? Data.Resolution.Host}";
         }
     }
 
     public string ModuleLabel => Data.FormatLabel(ModuleName, Flags.HasFlag(ModuleFlag.DelayLoad));
     public string Filepath => Data.Filepath;
-    public ModuleSearchStrategy Location => Data.Location;
+    public string Location => Data.Resolution.Strategy?.ToString() ?? Data.Resolution.Status.ToString();
     public override string ToString() => ModuleName;
     public string FilterName => ModuleName;
 
@@ -169,15 +133,15 @@ public sealed partial class DisplayModuleInfo : ObservableObject, IFilterable
 
     public string Status => Flags switch
     {
-        _ when Location == ModuleSearchStrategy.ArchitectureMismatch =>
+        _ when Data.Resolution.Status == ResolutionStatus.ArchitectureMismatch =>
             $"{ModuleName} cannot be loaded due to an architecture mismatch.",
-        _ when Location == ModuleSearchStrategy.UnresolvedTypeForwarder =>
+        _ when Data.Resolution.Status == ResolutionStatus.UnresolvedTypeForwarder =>
             $"The importing assembly only forwards types to {Data.Name}.\n" +
             $"Code that requests those types may fail because {Data.Name} could not be resolved.",
         _ when IsUnresolvedDelayLoad => $"{Data.Name} is delay-loaded and could not be found.\n" +
             "The importing module can load without it.\n" +
             $"Features that call functions from {Data.Name} may fail.",
-        _ when Flags.HasFlag(ModuleFlag.NotFound) => $"{Data.Name} module could not be found on disk",
+        _ when Data.Resolution.Status == ResolutionStatus.Missing => $"{Data.Name} module could not be found on disk",
         _ when Flags.HasFlag(ModuleFlag.UnreadableImports) => $"Some imports from {Filepath} are unreadable in the importing module.",
         _ when Flags.HasFlag(ModuleFlag.MissingImports) => $"{Filepath} module has missing imports",
         _ when Flags.HasFlag(ModuleFlag.DelayLoad) => $"{Filepath} module is delay-load",

@@ -2,7 +2,6 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Dependencies.ClrPh;
 using Dependencies.Properties;
-using Dragablz;
 using Microsoft.Win32;
 using System.Collections.ObjectModel;
 using System.IO;
@@ -10,14 +9,6 @@ using System.Windows;
 using System.Windows.Threading;
 
 namespace Dependencies;
-
-public sealed class DependenciesInterTabClient : DefaultInterTabClient
-{
-    // Keep the original window open after its last tab closes.
-    public override TabEmptiedResponse TabEmptiedHandler(TabablzControl tabControl, Window window) =>
-        window is MainWindow { IsMaster: true }
-            ? TabEmptiedResponse.DoNothing : TabEmptiedResponse.CloseWindowOrLayoutBranch;
-}
 
 public sealed class RecentMenuItem(string path, IRelayCommand<string> openCommand)
 {
@@ -31,7 +22,6 @@ public sealed partial class MainWindow : Window
 {
     private About about;
 
-    public bool IsMaster { get; set; }
     public ObservableCollection<RecentMenuItem> RecentFiles { get; } = [];
 
     [ObservableProperty]
@@ -62,7 +52,7 @@ public sealed partial class MainWindow : Window
 
     internal static async Task RunWithProgressAsync(Func<Task> load)
     {
-        // Block input in detached windows too until the entire operation finishes.
+        // Only re-enable windows that were enabled before analysis.
         var windows = Application.Current.Windows.OfType<Window>().Where(window => window.IsEnabled).ToArray();
         try
         {
@@ -95,13 +85,16 @@ public sealed partial class MainWindow : Window
         foreach (var filename in files)
         {
             var tab = new DependencyWindow(filename);
-            TabControl.AddToSource(tab);
+            TabControl.Items.Add(tab);
             SelectedTab = tab;
             App.AddToRecentDocuments(filename);
             await tab.InitializeViewAsync();
         }
         PopulateRecentFiles();
     });
+
+    [RelayCommand]
+    private void CloseTab(DependencyWindow tab) => TabControl.Items.Remove(tab);
 
     [RelayCommand]
     private async Task OpenAsync()

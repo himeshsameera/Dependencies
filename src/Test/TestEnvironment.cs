@@ -1,5 +1,3 @@
-using CliWrap;
-using CliWrap.Buffered;
 using Dependencies.ClrPh;
 using NUnit.Framework;
 using System.IO;
@@ -26,15 +24,4 @@ public sealed class TestEnvironment
 
     public static string FrameworkDirectory(string framework) =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Microsoft.NET", framework, "v4.0.30319");
-
-    public static (int ExitCode, string StandardOutput, string StandardError) RunCli(params string[] arguments)
-    {
-        var result = Cli.Wrap(Path.Combine(TestContext.CurrentContext.TestDirectory, "Dependencies.exe"))
-            .WithArguments(arguments)
-            .WithValidation(CommandResultValidation.None)
-            .ExecuteBufferedAsync()
-            .GetAwaiter()
-            .GetResult();
-        return (result.ExitCode, result.StandardOutput, result.StandardError);
-    }
 }
