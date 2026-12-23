@@ -8,7 +8,7 @@ namespace Dependencies.Test;
 
 [TestFixture]
 [Parallelizable(ParallelScope.All)]
-public sealed class ApiSetSchemaTests
+public sealed class ApiSetSchemaTests : ModuleTestFixture
 {
     [Test]
     public void CanLookUpEverySystemContract()
@@ -88,22 +88,15 @@ public sealed class ApiSetSchemaTests
         Assert.That(schema.GetAll(), Is.Empty);
     }
 
-    private static ApiSetSchema ReadModifiedSchema(int version, Action<byte[], int> modify)
+    private ApiSetSchema ReadModifiedSchema(int version, Action<byte[], int> modify)
     {
         var bytes = File.ReadAllBytes(TestEnvironment.TestDataPath($"apisetschema.v{version}.dll"));
         using var pe = new PEReader(new MemoryStream(bytes));
         var section = pe.PEHeaders.SectionHeaders.Single(header => header.Name == ".apiset");
         modify(bytes, section.PointerToRawData);
 
-        var path = Path.GetTempFileName();
-        try
-        {
-            File.WriteAllBytes(path, bytes);
-            return PeSnapshot.Read(path, PeReadOptions.ApiSetSchema).ApiSetSchema;
-        }
-        finally
-        {
-            File.Delete(path);
-        }
+        var path = TempPath("apisetschema.dll");
+        File.WriteAllBytes(path, bytes);
+        return PeSnapshot.Read(path, PeReadOptions.ApiSetSchema).ApiSetSchema;
     }
 }

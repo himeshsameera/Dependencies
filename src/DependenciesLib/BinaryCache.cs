@@ -1,5 +1,3 @@
-using Dependencies.ClrPh;
-
 namespace Dependencies;
 
 /// <summary>Caches one snapshot per path for one analysis. Use one caller at a time.</summary>
@@ -47,17 +45,5 @@ public sealed class BinaryCache(PeReadOptions options = PeReadOptions.Full, stri
         if (image != null)
             binaries.Add(fullPath, image);
         return image;
-    }
-
-    public static bool MatchesImport(PeExport export, string name, int ordinal, bool byOrdinal) =>
-        byOrdinal ? export.Ordinal == ordinal : export.Name == name || export.ForwardedName == name;
-
-    public static IEnumerable<(PeImport Import, bool Found)> LookupImports(PeImportDll descriptor, IReadOnlyList<PeExport> exports)
-    {
-        foreach (var import in descriptor.ImportList)
-        {
-            var found = exports.Any(export => MatchesImport(export, import.Name, import.Ordinal, import.ImportByOrdinal));
-            yield return (import, found);
-        }
     }
 }

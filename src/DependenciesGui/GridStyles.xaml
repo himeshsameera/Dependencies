@@ -1,0 +1,64 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:local="clr-namespace:Dependencies"
+                    xmlns:properties="clr-namespace:Dependencies.Properties">
+  <Style TargetType="local:GridPane">
+    <Setter Property="Focusable" Value="False" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="local:GridPane">
+          <DockPanel>
+            <DockPanel x:Name="SearchBar" DockPanel.Dock="Bottom" Visibility="Collapsed"
+                       DataContext="{TemplateBinding Content}">
+              <Label Target="{Binding ElementName=SearchBox}">Search</Label>
+              <Button DockPanel.Dock="Right" Content="×" MinWidth="20"
+                      ToolTip="Clear search" AutomationProperties.Name="Clear search"
+                      Command="{Binding ClearFilterCommand, RelativeSource={RelativeSource TemplatedParent}}" />
+              <TextBox x:Name="SearchBox" VerticalContentAlignment="Center"
+                       Text="{Binding FilterText, UpdateSourceTrigger=PropertyChanged, Delay=40}" />
+            </DockPanel>
+            <ContentPresenter />
+          </DockPanel>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <Style x:Key="ReadOnlyGrid" TargetType="DataGrid">
+    <Setter Property="AutoGenerateColumns" Value="False" />
+    <Setter Property="IsReadOnly" Value="True" />
+    <Setter Property="CanUserResizeRows" Value="False" />
+    <Setter Property="HeadersVisibility" Value="Column" />
+    <Setter Property="GridLinesVisibility" Value="None" />
+    <Setter Property="Background" Value="{DynamicResource {x:Static SystemColors.WindowBrushKey}}" />
+  </Style>
+
+  <Style x:Key="DependencyRow" TargetType="DataGridRow">
+    <!-- Context menus are in a separate visual tree; keep the owning grid on the row. -->
+    <Setter Property="Tag" Value="{Binding RelativeSource={RelativeSource AncestorType=DataGrid}}" />
+    <Setter Property="ContextMenu" Value="{DynamicResource ItemContextMenu}" />
+  </Style>
+
+  <Style x:Key="DependencyGridStyle" TargetType="local:DependencyGrid" BasedOn="{StaticResource ReadOnlyGrid}">
+    <Setter Property="RowStyle" Value="{StaticResource DependencyRow}" />
+    <Setter Property="ClipboardCopyMode" Value="None" />
+  </Style>
+
+  <Style x:Key="RightAlignedText" TargetType="TextBlock" BasedOn="{x:Static DataGridTextColumn.DefaultElementStyle}">
+    <Setter Property="TextAlignment" Value="Right" />
+  </Style>
+
+  <ContextMenu x:Key="ItemContextMenu" DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+    <MenuItem Header="Copy"
+              Command="{Binding PlacementTarget.Tag.CopySelectedCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+              InputGestureText="Ctrl+C" />
+    <MenuItem HeaderStringFormat="Copy {0}" Header="{Binding Name}"
+              Command="{Binding CopyNameCommand}" InputGestureText="Ctrl+Shift+C" />
+    <MenuItem Header="Select All" Command="{x:Static DataGrid.SelectAllCommand}" />
+    <Separator />
+    <MenuItem Header="_Undecorate C++ Functions" InputGestureText="F10" IsCheckable="True"
+              IsChecked="{Binding Source={x:Static properties:Settings.Default}, Path=Undecorate, Mode=TwoWay}" />
+    <Separator />
+    <MenuItem Header="Look up symbol on Microsoft Learn" Command="{Binding QueryApiCommand}" InputGestureText="Alt+Enter" />
+  </ContextMenu>
+</ResourceDictionary>

@@ -28,6 +28,7 @@
       </Grid.ColumnDefinitions>
 
       <TreeView x:Name="DllTreeView"
+                ItemsSource="{Binding Roots}"
                 HorizontalContentAlignment="Stretch"
                 VerticalContentAlignment="Stretch"
                 Padding="0">
@@ -45,15 +46,15 @@
           <ContextMenu x:Key="TreeItemContextMenu" DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
             <MenuItem Header="Highlight Matching Module In List"
                       Command="{Binding PlacementTarget.Tag.FindModuleInListCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
-                      CommandParameter="{Binding PlacementTarget.ListEntry, RelativeSource={RelativeSource AncestorType=ContextMenu}}" InputGestureText="Ctrl+M" />
+                      CommandParameter="{Binding ListEntry}" InputGestureText="Ctrl+M" />
             <Separator />
-            <MenuItem Header="Copy File Path" Command="{Binding CopyFilePathCommand}" InputGestureText="Ctrl+C" />
-            <MenuItem Header="Copy File" Command="{Binding CopyFileCommand}" InputGestureText="Ctrl+Shift+C" />
-            <MenuItem Header="Open in File Explorer" Command="{Binding OpenInExplorerCommand}" />
+            <MenuItem Header="Copy File Path" Command="{Binding Module.CopyFilePathCommand}" InputGestureText="Ctrl+C" />
+            <MenuItem Header="Copy File" Command="{Binding Module.CopyFileCommand}" InputGestureText="Ctrl+Shift+C" />
+            <MenuItem Header="Open in File Explorer" Command="{Binding Module.OpenInExplorerCommand}" />
             <Separator />
             <MenuItem Header="Recursive analysis"
                       Command="{Binding PlacementTarget.Tag.RecursiveAnalysisCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
-                      CommandParameter="{Binding PlacementTarget, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                      CommandParameter="{Binding}" />
             <MenuItem Header="Expand All"
                       Command="{Binding PlacementTarget.Tag.ExpandAllNodesCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
             <MenuItem Header="Collapse All"
@@ -62,27 +63,31 @@
             <MenuItem Header="Full Paths" InputGestureText="F9" IsCheckable="True"
                       IsChecked="{Binding Source={x:Static properties:Settings.Default}, Path=FullPath, Mode=TwoWay}" />
             <Separator />
-            <MenuItem Header="View Module in separate application" Command="{Binding OpenNewAppCommand}" InputGestureText="Shift+Enter" />
-            <MenuItem Header="View Module in Peviewer" Command="{Binding OpenPeviewerCommand}" InputGestureText="Alt+Enter" />
+            <MenuItem Header="View Module in separate application" Command="{Binding Module.OpenNewAppCommand}" InputGestureText="Shift+Enter" />
+            <MenuItem Header="View Module in Peviewer" Command="{Binding Module.OpenPeviewerCommand}" InputGestureText="Alt+Enter" />
           </ContextMenu>
 
-          <Style TargetType="local:ModuleTreeViewItem">
+          <!-- Show an expander for undiscovered branches without adding fake nodes to the model. -->
+          <x:Array x:Key="PendingChildren" Type="{x:Type local:ModuleTreeNode}">
+            <x:Null />
+          </x:Array>
+          <HierarchicalDataTemplate DataType="{x:Type local:ModuleTreeNode}"
+                                    ItemsSource="{Binding Children, TargetNullValue={StaticResource PendingChildren}}">
+            <StackPanel DataContext="{Binding Module}" Orientation="Horizontal" Margin="0,0,5,0">
+              <Image Style="{StaticResource RowIcon}" DataContext="{Binding Icon}" />
+              <Image Style="{StaticResource RowIcon}" DataContext="{Binding TreeStatusIcon}" />
+              <Image Style="{StaticResource RowIcon}" DataContext="{Binding AdditionalStatusIcon}" />
+              <TextBlock Margin="4,0,0,0" Text="{Binding ModuleLabel}" />
+            </StackPanel>
+          </HierarchicalDataTemplate>
+
+          <Style TargetType="TreeViewItem">
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="VerticalContentAlignment" Value="Stretch" />
-            <Setter Property="HeaderTemplate">
-              <Setter.Value>
-                <DataTemplate>
-                  <StackPanel Orientation="Horizontal" Margin="0,0,5,0">
-                    <Image Style="{StaticResource RowIcon}" DataContext="{Binding Icon}" />
-                    <Image Style="{StaticResource RowIcon}" DataContext="{Binding TreeStatusIcon}" />
-                    <Image Style="{StaticResource RowIcon}" DataContext="{Binding AdditionalStatusIcon}" />
-                    <TextBlock Margin="4,0,0,0" Text="{Binding ModuleLabel}" />
-                  </StackPanel>
-                </DataTemplate>
-              </Setter.Value>
-            </Setter>
+            <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
+            <Setter Property="IsSelected" Value="{Binding IsSelected, Mode=TwoWay}" />
             <Setter Property="Tag" Value="{Binding DataContext, RelativeSource={RelativeSource AncestorType=TreeView}}" />
-            <Setter Property="ToolTip" Value="{Binding Status}" />
+            <Setter Property="ToolTip" Value="{Binding Module.Status}" />
             <Setter Property="ContextMenu" Value="{StaticResource TreeItemContextMenu}" />
           </Style>
         </TreeView.Resources>
@@ -102,8 +107,9 @@
           <RowDefinition Height="142*" />
         </Grid.RowDefinitions>
 
-        <local:DependencyImportList x:Name="ImportList"
-                                    Grid.Row="0" />
+        <local:GridPane Grid.Row="0">
+          <local:DependencyImportList x:Name="ImportList" />
+        </local:GridPane>
 
         <GridSplitter x:Name="ImportExportSplitter"
                       HorizontalAlignment="Stretch"
@@ -112,8 +118,9 @@
                       MinHeight="8"
                       Grid.Row="1" />
 
-        <local:DependencyExportList x:Name="ExportList"
-                                    Grid.Row="2" />
+        <local:GridPane Grid.Row="2">
+          <local:DependencyExportList x:Name="ExportList" />
+        </local:GridPane>
 
       </Grid>
 
@@ -125,8 +132,9 @@
                   VerticalContentAlignment="Stretch"
                   Grid.Row="1" />
 
-    <local:DependencyModuleList x:Name="ModulesList"
-                                Grid.Row="2" />
+    <local:GridPane Grid.Row="2">
+      <local:DependencyModuleList x:Name="ModulesList" />
+    </local:GridPane>
 
   </Grid>
 </TabItem>

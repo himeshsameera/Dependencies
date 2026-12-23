@@ -1,10 +1,10 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Dependencies.ClrPh;
 using Dependencies.Properties;
 using Microsoft.Win32;
 using System.Collections.ObjectModel;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Threading;
 
@@ -35,7 +35,8 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        Title = $"Dependencies ({Phlib.GetClrPhArch()})";
+        var architecture = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "ARM64" : "x64";
+        Title = $"Dependencies ({architecture})";
         DataContext = this;
         PopulateRecentFiles();
     }

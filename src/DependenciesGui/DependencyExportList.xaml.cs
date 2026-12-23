@@ -2,7 +2,7 @@ using Dependencies.ClrPh;
 
 namespace Dependencies;
 
-public sealed partial class DependencyExportList : DependencyCustomListView
+public sealed partial class DependencyExportList : DependencyGrid
 {
     public DependencyExportList() => InitializeComponent();
 

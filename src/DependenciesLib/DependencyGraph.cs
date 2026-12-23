@@ -51,12 +51,28 @@ public sealed class DependencyResult(PeSnapshot image)
             imports.TryAdd((module.Key, module.Resolution.Strategy), module);
     }
 
-    public bool IsFound(PeImport import) => !missing.Contains(import);
+    // Keep descriptor order, including nonconsecutive imports of the same DLL.
+    // A managed or implicit dependency with the same name is not the native edge.
+    public IEnumerable<(PeImport Import, Dependency Module, bool Found)> GetNativeImports(Dependency module = null)
+    {
+        foreach (var descriptor in Image.Imports)
+        {
+            if (!nativeImports.TryGetValue(descriptor.Name, out var resolved) || (module != null && resolved != module))
+                continue;
+
+            foreach (var import in descriptor.ImportList)
+                yield return (import, resolved, !missing.Contains(import));
+        }
+    }
+
+    internal static bool MatchesImport(PeExport export, string name, int ordinal, bool byOrdinal) =>
+        byOrdinal ? export.Ordinal == ordinal : export.Name == name || export.ForwardedName == name;
 
     internal void AddNativeImport(Dependency module, IEnumerable<PeImportDll> descriptors)
     {
         // Even a hostless optional contract has symbols to display in the import table.
         nativeImports.Add(module.Name, module);
+        var exports = module.Image?.Exports ?? [];
         foreach (var descriptor in descriptors)
         {
             if (descriptor.GetUnreadableEntryCount() > 0)
@@ -65,9 +81,9 @@ public sealed class DependencyResult(PeSnapshot image)
                 module.Flags |= ModuleFlag.UnreadableImports;
             }
 
-            foreach (var (import, found) in BinaryCache.LookupImports(descriptor, module.Image?.Exports ?? []))
+            foreach (var import in descriptor.ImportList)
             {
-                if (found)
+                if (exports.Any(export => MatchesImport(export, import.Name, import.Ordinal, import.ImportByOrdinal)))
                     continue;
 
                 missing.Add(import);

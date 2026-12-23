@@ -27,6 +27,7 @@
     <PlatformTarget>$(Platform)</PlatformTarget>
     <ImplicitUsings>enable</ImplicitUsings>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <CETCompat>false</CETCompat>
 
     <!-- C++ projects -->
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>

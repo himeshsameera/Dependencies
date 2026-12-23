@@ -6,7 +6,7 @@ namespace Dependencies.Test;
 
 [TestFixture]
 [Parallelizable(ParallelScope.All)]
-public sealed class BindingRedirectTests
+public sealed class BindingRedirectTests : ModuleTestFixture
 {
     private readonly BinaryCache cache = new();
     private readonly Assembly library = typeof(CliWrap.Cli).Assembly;
@@ -15,14 +15,10 @@ public sealed class BindingRedirectTests
     [SetUp]
     public void SetUp()
     {
-        var directory = Directory.CreateTempSubdirectory("Dependencies.").FullName;
-        host = Path.Combine(directory, "Host.exe");
-        File.Copy(library.Location, Path.Combine(directory, library.GetName().Name + ".dll"));
+        host = TempPath("Host.exe");
+        File.Copy(library.Location, TempPath(library.GetName().Name + ".dll"));
         WriteImporter(host);
     }
-
-    [TearDown]
-    public void TearDown() => Directory.Delete(Path.GetDirectoryName(host), recursive: true);
 
     private void WriteImporter(string path) =>
         ManagedTestImage.Write(path, major: 4, references: ["mscorlib"],

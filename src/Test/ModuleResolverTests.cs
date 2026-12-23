@@ -49,9 +49,9 @@ public sealed class ModuleResolverTests : ModuleTestFixture
                 <file name="msvcrt.dll" loadFrom="Private.dll" />
             </assembly>
             """;
-        ManifestTestImage.WriteDll(Path.Combine(TempDirectory, "Plugin.dll"), 2, redirect);
-        ManifestTestImage.WriteDll(Path.Combine(TempDirectory, "Sibling.dll"), 123, redirect);
-        File.WriteAllText(Path.Combine(TempDirectory, "Sibling.dll.manifest"), redirect);
+        ManifestTestImage.WriteDll(TempPath("Plugin.dll"), 2, redirect);
+        ManifestTestImage.WriteDll(TempPath("Sibling.dll"), 123, redirect);
+        File.WriteAllText(TempPath("Sibling.dll.manifest"), redirect);
         foreach (var target in new[] { "Default.dll", "Shared.dll", "Private.dll" })
             WriteModule(target);
 
@@ -64,7 +64,7 @@ public sealed class ModuleResolverTests : ModuleTestFixture
         {
             var dependency = Import(Import(root, parent), import);
             Assert.That(dependency.Resolution.Strategy, Is.EqualTo(ModuleSearchStrategy.SxS));
-            Assert.That(dependency.Filepath, Is.EqualTo(Path.Combine(TempDirectory, target)));
+            Assert.That(dependency.Filepath, Is.EqualTo(TempPath(target)));
         }
     }
 
@@ -106,8 +106,8 @@ public sealed class ModuleResolverTests : ModuleTestFixture
     public void ManagedImportsPreferLiteralNamesAndOnlyAppendDllWhenEligible()
     {
         var host = WriteModule("Host.dll");
-        var absolute = Path.Combine(TempDirectory, "Absolute.Native");
-        var extensionless = Path.Combine(TempDirectory, "Absolute");
+        var absolute = TempPath("Absolute.Native");
+        var extensionless = TempPath("Absolute");
         var helper = WriteModule("Helper.Native.dll");
         var exact = WriteModule("Exact.Native");
         foreach (var file in new[] { "Exact.Native.dll", "Missing.DLL.dll", "Missing.EXE.dll", "Absolute.Native.dll", "Absolute.dll" })
@@ -128,10 +128,10 @@ public sealed class ModuleResolverTests : ModuleTestFixture
     [TestCase(Machine.Amd64, Environment.SpecialFolder.System)]
     public void ResolvesAbsoluteSystem32ImportsUsingTargetSystemDirectory(Machine architecture, Environment.SpecialFolder system)
     {
-        var host = Path.Combine(TempDirectory, "Host.dll");
+        var host = TempPath("Host.dll");
         var requested = Path.Combine(Environment.SystemDirectory, "version.dll");
         var expected = Path.Combine(Environment.GetFolderPath(system), "version.dll");
-        Directory.CreateDirectory(Path.Combine(TempDirectory, "System32"));
+        Directory.CreateDirectory(TempPath("System32"));
         var local = WriteModule(@"System32\version.dll", architecture);
         var flags = architecture == Machine.I386 ? CorFlags.ILOnly | CorFlags.Requires32Bit : CorFlags.ILOnly;
         ManagedTestImage.Write(host, architecture, flags);
@@ -263,5 +263,77 @@ public sealed class ModuleResolverTests : ModuleTestFixture
         Assert.That(unresolved.Host, Is.EqualTo("ntdll.dll").IgnoreCase);
         Assert.That(Import(root, "user32.dll").Filepath,
             Is.EqualTo(Path.Combine(Environment.SystemDirectory, "user32.dll")).IgnoreCase);
+    }
+
+    [TestCase(Machine.I386, Machine.Amd64, false)]
+    [TestCase(Machine.I386, Machine.Amd64, true)]
+    [TestCase(Machine.Amd64, Machine.Arm64, false)]
+    [TestCase(Machine.Arm64, Machine.Amd64, false)]
+    public void IncompatibleRedirectsAndAbsolutePathsReportArchitectureMismatch(Machine target, Machine other, bool isManaged)
+    {
+        var host = TempPath("Host.dll");
+        var incompatible = TempPath("Wrong.dll");
+        ManagedTestImage.Write(host, target, flags: 0);
+        ManagedTestImage.Write(incompatible, other);
+        // The redirect must take precedence over a compatible application-local DLL.
+        ManagedTestImage.Write(TempPath("Helper.dll"), target);
+        File.WriteAllText(host + ".manifest", """
+            <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+                <file name="Helper.dll" loadFrom="Wrong.dll" />
+            </assembly>
+            """);
+
+        var resolver = CreateResolver(host);
+        foreach (var name in new[] { "Helper.dll", incompatible })
+        {
+            var result = isManaged ? resolver.ResolvePInvoke(resolver.Root, name) : resolver.ResolveNativeImport(resolver.Root, name);
+            Assert.That(result.Status, Is.EqualTo(ResolutionStatus.ArchitectureMismatch), name);
+            Assert.That(result.Strategy, Is.Null);
+            Assert.That(result.Module, Is.Null);
+            Assert.That(result.Filepath, Is.Null);
+        }
+    }
+
+    [Test]
+    public void ManagedAbsolutePathsDistinguishAnyCpuFromX86Only()
+    {
+        var host = TempPath("Host.dll");
+        var path = TempPath("Helper");
+        ManagedTestImage.Write(host, Machine.Amd64);
+        ManagedTestImage.Write(path, Machine.I386, CorFlags.ILOnly | CorFlags.Requires32Bit);
+        ManagedTestImage.Write(path + ".dll");
+
+        var cache = new BinaryCache();
+        var resolver = new ModuleResolver(cache, cache.GetBinary(host));
+        // An existing incompatible target must not be hidden by retrying with a .dll suffix.
+        var literal = resolver.ResolvePInvoke(resolver.Root, path);
+        Assert.That(literal.Status, Is.EqualTo(ResolutionStatus.ArchitectureMismatch));
+        var anyCpu = resolver.ResolvePInvoke(resolver.Root, path + ".dll");
+        Assert.That(anyCpu.Strategy, Is.EqualTo(ModuleSearchStrategy.Fullpath));
+        Assert.That(anyCpu.Module, Is.SameAs(cache.GetBinary(path + ".dll")));
+    }
+
+    [Test]
+    public void ResolvesExtensionlessNativeImportUsingTheTargetSystemDirectory()
+    {
+        var resolver = CreateResolver(Path.Combine(Environment.SystemDirectory, "cmd.exe"));
+        var result = resolver.ResolveNativeImport(resolver.Root, "kernel32");
+        Assert.That(result.Status, Is.EqualTo(ResolutionStatus.Resolved));
+        Assert.That(result.Strategy, Is.EqualTo(ModuleSearchStrategy.WellKnownDlls));
+        Assert.That(result.Module.Filepath, Is.EqualTo(Path.Combine(Environment.SystemDirectory, "kernel32.dll")).IgnoreCase);
+        Assert.That(result.Module.Processor, Is.Not.EqualTo("x86"));
+    }
+
+    [Test]
+    public void OnlyTheOptionalWindowsBasePinvokeCanOmitPresentationHost()
+    {
+        const string host = "Presentationhost_cor3.dll";
+        var resolver = CreateResolver(typeof(System.Windows.DependencyObject).Assembly.Location);
+        var image = resolver.Root;
+
+        var pinvoke = resolver.ResolvePInvoke(image, host);
+        Assert.That(pinvoke.Status, Is.EqualTo(ResolutionStatus.OptionalClrImport));
+        Assert.That(pinvoke.IsMissingOptionalImport, Is.True);
+        Assert.That(resolver.ResolveNativeImport(image, host).Status, Is.EqualTo(ResolutionStatus.Missing));
     }
 }

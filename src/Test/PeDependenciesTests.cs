@@ -27,11 +27,11 @@ public sealed class PeDependenciesTests : ModuleTestFixture
     [Test]
     public void IncompatibleNetmoduleImportsStayInMetadataOnly()
     {
-        var host = Path.Combine(TempDirectory, "Host.dll");
+        var host = TempPath("Host.dll");
         ManagedTestImage.Write(host, Machine.Amd64, imports: ["Direct.dll"],
             files: [("Compatible.netmodule", true), ("Other.netmodule", true)]);
-        ManagedTestImage.Write(Path.Combine(TempDirectory, "Compatible.netmodule"), netmodule: true, imports: ["Compatible.dll"]);
-        ManagedTestImage.Write(Path.Combine(TempDirectory, "Other.netmodule"), Machine.Arm64,
+        ManagedTestImage.Write(TempPath("Compatible.netmodule"), netmodule: true, imports: ["Compatible.dll"]);
+        ManagedTestImage.Write(TempPath("Other.netmodule"), Machine.Arm64,
             netmodule: true, imports: ["Other.dll"], references: ["OtherAssembly"]);
 
         var image = PeSnapshot.Read(host, PeReadOptions.ManagedReferences);
@@ -47,7 +47,7 @@ public sealed class PeDependenciesTests : ModuleTestFixture
     [Test]
     public void FollowsStandaloneNetmoduleAndKeepsItsImports()
     {
-        var part = Path.Combine(TempDirectory, "Part.netmodule");
+        var part = TempPath("Part.netmodule");
         ManagedTestImage.Write(part, imports: ["user32.dll"], netmodule: true);
         var host = WriteModule("Host.dll", Machine.I386, "Part.netmodule");
 
@@ -61,12 +61,12 @@ public sealed class PeDependenciesTests : ModuleTestFixture
     [Test]
     public void AnyCpuImportsUseHostArchitectureAndDeclaringAssemblyDirectory()
     {
-        var pluginDirectory = Directory.CreateDirectory(Path.Combine(TempDirectory, "plugin")).FullName;
+        var pluginDirectory = Directory.CreateDirectory(TempPath("plugin")).FullName;
         var plugin = Path.Combine(pluginDirectory, "Plugin.dll");
         var native = Path.Combine(pluginDirectory, "PluginNative.dll");
-        var application = Path.Combine(TempDirectory, "winmm.dll");
+        var application = TempPath("winmm.dll");
         File.Copy(TestEnvironment.TestDataPath("DevicePairingFolder.dll"), native);
-        File.Copy(native, Path.Combine(TempDirectory, "PluginNative.dll"));
+        File.Copy(native, TempPath("PluginNative.dll"));
         File.Copy(native, application);
 
         ManagedTestImage.Write(plugin, imports: ["user32.dll", "PluginNative.dll", "winmm.dll"]);
@@ -85,7 +85,7 @@ public sealed class PeDependenciesTests : ModuleTestFixture
     public void TracksDelayImportsPerImporter()
     {
         var host = WriteModule("Host.dll", "Missing.dll", "Plugin.dll");
-        ImportTestImage.WriteWithDelayImport(Path.Combine(TempDirectory, "Plugin.dll"));
+        ImportTestImage.WriteWithDelayImport(TempPath("Plugin.dll"));
 
         var root = Analyze(host, depth: 2).Root;
         var plugin = Import(root, "Plugin.dll");
@@ -124,10 +124,8 @@ public sealed class PeDependenciesTests : ModuleTestFixture
     [Test]
     public void FollowsManagedAssembliesAndTheirNativeImportsWithoutExpandingCycles()
     {
-        var root = Path.Combine(TempDirectory, "Root.dll");
-        var library = Path.Combine(TempDirectory, "Library.dll");
-        ManagedTestImage.Write(root, Machine.Amd64, references: ["Library", "Library"]);
-        ManagedTestImage.Write(library, Machine.Amd64, references: ["Leaf", "Root", "Missing"]);
+        var root = WriteAssembly("Root", "Library", "Library");
+        var library = WriteAssembly("Library", "Leaf", "Root", "Missing");
         var leaf = WriteModule("Leaf.dll", "Native.dll");
         WriteModule("Native.dll");
 
@@ -153,14 +151,14 @@ public sealed class PeDependenciesTests : ModuleTestFixture
     [Test]
     public void KeepsForwarderOnlyAndRequiredMissingAssemblyReferencesDistinct()
     {
-        var facade = Path.Combine(TempDirectory, "Facade.dll");
+        var facade = TempPath("Facade.dll");
         ManagedTestImage.Write(facade, Machine.Amd64, references: ["Provider", "Consumer"], addMetadata: metadata =>
         {
             const TypeAttributes forwarder = (TypeAttributes)0x00200000;
             metadata.AddExportedType(forwarder, default, metadata.GetOrAddString("ForwardedType"),
                 MetadataTokens.AssemblyReferenceHandle(1), 0);
         });
-        ManagedTestImage.Write(Path.Combine(TempDirectory, "Consumer.dll"), Machine.Amd64, references: ["Provider"]);
+        WriteAssembly("Consumer", "Provider");
 
         var providers = Analyze(facade).Modules.Where(item => item.ModuleName == "Provider");
         Assert.That(providers.Select(item => item.Resolution.Status),
@@ -220,7 +218,7 @@ public sealed class PeDependenciesTests : ModuleTestFixture
     [Test]
     public void IdenticalManagedAndNativeFailuresAreListedOnceInTheConsoleTree()
     {
-        var path = Path.Combine(TempDirectory, "Example.dll");
+        var path = TempPath("Example.dll");
         ManagedTestImage.Write(path, Machine.Amd64, references: ["MissingHelper"], imports: ["missinghelper"]);
         var result = Analyze(path, depth: 1);
         Assert.That(result.Root.Dependencies.Single().ModuleName, Is.EqualTo("MissingHelper"));

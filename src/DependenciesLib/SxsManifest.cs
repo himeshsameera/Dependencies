@@ -117,13 +117,12 @@ public static class SxsManifest
     private static SxsEntries ReadDependencies(string path, string folder, string executable, string processor)
     {
         using var stream = File.OpenRead(path);
-        return ReadDependencies(stream, folder, executable, processor);
+        return ResolveDependencies(ParseSxsManifest(stream, processor), folder, executable, processor);
     }
 
-    private static SxsEntries ReadDependencies(Stream stream, string folder, string executable, string processor)
+    private static SxsEntries ResolveDependencies(XDocument document, string folder, string executable, string processor)
     {
         SxsEntries entries = [];
-        var document = ParseSxsManifest(stream, processor);
         var ns = document.Root.GetDefaultNamespace();
         foreach (var assembly in document.Descendants(ns + "assembly"))
         {
@@ -153,19 +152,22 @@ public static class SxsManifest
         return reader.ReadToEnd();
     }
 
-    public static XDocument ParseSxsManifest(Stream stream, string processor)
+    public static XDocument ParseSxsManifest(Stream stream, string processor) =>
+        ParseSxsManifest(ReadManifest(stream), processor);
+
+    public static XDocument ParseSxsManifest(string xml, string processor)
     {
         var nsmgr = new XmlNamespaceManager(new NameTable());
         nsmgr.AddNamespace(string.Empty, "urn:schemas-microsoft-com:asm.v1");
         nsmgr.AddNamespace("asmv3", AssemblyV3.NamespaceName);
         var context = new XmlParserContext(null, nsmgr, null, XmlSpace.Preserve);
 
-        var manifest = Regex.Replace(ReadManifest(stream), "\"\"([\\w.]*)\"\"", "\"$1\"") // Remove double quotes. Example: name=""Example"" => name="Example"
-                                                                                          // Replace SXS macros with default values to avoid XmlTextReader errors.
+        // Embedded UTF-8 resources can retain the BOM that StreamReader removes for files.
+        // Normalize doubled quotes and substitute SxS macros before parsing XML.
+        var manifest = Regex.Replace(xml.TrimStart('\uFEFF'), "\"\"([\\w.]*)\"\"", "\"$1\"")
             .Replace("SXS_PROCESSOR_ARCHITECTURE", $"\"{processor}\"")
             .Replace("SXS_ASSEMBLY_VERSION", "\"\"")
             .Replace("SXS_ASSEMBLY_NAME", "\"\"")
-            // Remove leading whitespace
             .TrimStart();
 
         using var xmlReader = new XmlTextReader(manifest, XmlNodeType.Document, context);
@@ -197,8 +199,8 @@ public static class SxsManifest
             if (manifest.Length == 0)
                 return [];
 
-            using var stream = new MemoryStream(Encoding.UTF8.GetBytes(manifest));
-            return ReadDependencies(stream, folder, executable, processor ?? FindPe.GetTargetProcessor(image));
+            processor ??= FindPe.GetTargetProcessor(image);
+            return ResolveDependencies(ParseSxsManifest(manifest, processor), folder, executable, processor);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or XmlException or ArgumentException or Win32Exception)
         {

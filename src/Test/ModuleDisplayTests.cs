@@ -3,21 +3,33 @@ using System.ComponentModel;
 using System.IO;
 using System.Reflection.PortableExecutable;
 using System.Runtime.InteropServices;
+using System.Windows.Controls;
 
 namespace Dependencies.Test;
 
 [TestFixture]
-[Apartment(ApartmentState.STA)]
-public sealed class ModuleDisplayTests
+public sealed class ModuleDisplayTests : ModuleTestFixture
 {
+    [TestCase("Example.exe", Machine.I386, "x86", "i386", "Executable")]
+    [TestCase("Example.dll", Machine.Amd64, "amd64", "AMD64", "Dll; Executable")]
+    [TestCase("Example.dll", Machine.Arm64, "arm64", "ARM64", "Dll; Executable")]
+    public void DistinguishesProcessorNamesFromDisplayLabels(string file, Machine machine, string processor, string cpu, string type)
+    {
+        var image = PeSnapshot.Read(WriteModule(file, machine), PeReadOptions.Headers);
+        var module = new DisplayModuleInfo(new Dependency(file, ModuleResolution.Resolved(image, ModuleSearchStrategy.ROOT)));
+        Assert.That(image.Processor, Is.EqualTo(processor));
+        Assert.That(module.Cpu, Is.EqualTo(cpu));
+        Assert.That(module.Type, Is.EqualTo(type));
+    }
+
     [Test]
     public void UnresolvedForwarderDoesNotFlagItsParentOrHideARequiredReference()
     {
         const string name = "System.Data.Odbc";
         var image = PeSnapshot.Read(typeof(object).Assembly.Location, PeReadOptions.Headers);
-        var parent = new ModuleTreeViewItem(new DisplayModuleInfo(new Dependency("Root", ModuleResolution.Resolved(image, ModuleSearchStrategy.ROOT))));
+        var parent = new ModuleTreeNode(new DisplayModuleInfo(new Dependency("Root", ModuleResolution.Resolved(image, ModuleSearchStrategy.ROOT))));
         var forwarder = new Dependency(name, ModuleResolution.Unresolved(ResolutionStatus.UnresolvedTypeForwarder), isAssemblyReference: true);
-        var child = new ModuleTreeViewItem(new DisplayModuleInfo(forwarder), parent);
+        var child = new ModuleTreeNode(new DisplayModuleInfo(forwarder), parent);
 
         Assert.That(child.Module.ModuleLabel, Is.EqualTo($"{name} (forwarded types only)"));
         Assert.That(child.Module.StatusIcon, Is.EqualTo(IconKind.Forwarded));
@@ -44,24 +56,62 @@ public sealed class ModuleDisplayTests
         var descriptors = image.Imports.Where(dll => dll.Name.Equals(descriptor.Name, StringComparison.OrdinalIgnoreCase));
         result.AddNativeImport(module, descriptors);
         Assert.That(result.Imports, Is.Empty);
-        var rows = DependencyImportList.RootImports(result).ToArray();
+        var rows = DependencyImportList.ImportRows(result).ToArray();
         Assert.That(rows, Has.Length.EqualTo(descriptors.Sum(dll => dll.ImportList.Count)));
         Assert.That(rows.Select(row => row.StatusIcon), Is.All.EqualTo(IconKind.DelayLoad));
         Assert.That(rows.First().ModuleLabel, Does.Contain("optional"));
     }
 
     [Test]
+    public void OnlyTheSelectedImportEdgePutsMissingSymbolsFirst()
+    {
+        // Use the fixture's own exports as a stand-in for OLEAUT32: only ordinal 2 matches.
+        var image = PeSnapshot.Read(TestEnvironment.TestDataPath("DevicePairingFolder.dll"), PeReadOptions.Imports | PeReadOptions.Exports);
+        var descriptor = image.Imports.Single(dll => dll.Name == "OLEAUT32.dll");
+        var module = new Dependency(descriptor.Name, ModuleResolution.Resolved(image, ModuleSearchStrategy.ApplicationDirectory));
+        var result = new DependencyResult(image);
+        result.AddNativeImport(module, [descriptor]);
+
+        var root = DependencyImportList.ImportRows(result);
+        var branch = DependencyImportList.ImportRows(result, module);
+        Assert.That(root.Select(row => row.Ordinal), Is.EqualTo(new ushort?[] { 8, 25, 9, 2, 277, 6 }));
+        Assert.That(branch.Select(row => row.Ordinal), Is.EqualTo(new ushort?[] { 8, 25, 9, 277, 6, 2 }));
+    }
+
+    [Test]
+    public void ChecksumTextDistinguishesUnverifiedAndMissingImages()
+    {
+        var path = TestEnvironment.TestDataPath("DevicePairingFolder.dll");
+        DisplayModuleInfo Read(PeReadOptions options) => new(new Dependency("Module",
+            ModuleResolution.Resolved(PeSnapshot.Read(path, options), ModuleSearchStrategy.ROOT)));
+
+        var verified = Read(PeReadOptions.VerifyChecksum);
+        var unverified = Read(PeReadOptions.Headers);
+        var missing = new DisplayModuleInfo(new Dependency("Missing.dll", ModuleResolution.Unresolved(ResolutionStatus.Missing)));
+
+        Assert.That(verified.ChecksumText, Is.EqualTo($"0x{verified.Checksum:x08} (correct)"));
+        Assert.That(unverified.ChecksumText, Is.EqualTo($"0x{verified.Checksum:x08}"));
+        Assert.That(missing.ChecksumText, Is.EqualTo("N/A"));
+    }
+
+    [Test]
+    [Apartment(ApartmentState.STA)]
     public void ReplacingSortedSymbolsReappliesTheActiveFilter()
     {
         var image = PeSnapshot.Read(TestEnvironment.TestDataPath("DevicePairingFolder.dll"), PeReadOptions.Exports);
-        var list = new DependencyCustomListView();
+        var list = new DependencyGrid();
+        var column = new DataGridTextColumn { SortMemberPath = nameof(DisplaySymbol.Name) };
+        list.Columns.Add(column);
         var rows = image.Exports.Select(export => new DisplayPeExport(export)).ToArray();
         list.ReplaceItems(rows);
-        list.Items.SortDescriptions.Add(new SortDescription(nameof(DisplaySymbol.Name), ListSortDirection.Ascending));
+        column.SortDirection = ListSortDirection.Ascending;
+        list.Items.SortDescriptions.Add(new SortDescription(column.SortMemberPath, ListSortDirection.Ascending));
         list.FilterText = "DllGetClassObject";
         Assert.That(list.Items, Has.Count.EqualTo(1));
 
         list.ReplaceItems(rows.Reverse());
+        Assert.That(list.Items.SortDescriptions, Is.Empty);
+        Assert.That(column.SortDirection, Is.Null);
         Assert.That(list.Items.Cast<DisplaySymbol>().Single().Name, Is.EqualTo("DllGetClassObject"));
         list.FilterText = "";
         Assert.That(list.Items, Has.Count.EqualTo(rows.Length));
@@ -74,26 +124,17 @@ public sealed class ModuleDisplayTests
             Assert.Ignore("This test needs x64 system DLLs.");
 
         const string contract = "api-ms-win-core-rtlsupport-l1-1-0.dll";
-        var directory = Directory.CreateTempSubdirectory("Dependencies.").FullName;
-        try
+        var path = WriteModule("Arm64.dll", Machine.Arm64, "kernel32.dll", contract);
+        var analysis = DependencyGraph.Open(path);
+        var result = analysis.GetDependencies(analysis.Root.Image);
+        Assert.That(result.Error, Is.Null);
+        foreach (var name in new[] { "kernel32.dll", contract })
         {
-            var path = Path.Combine(directory, "Arm64.dll");
-            ManagedTestImage.Write(path, Machine.Arm64, imports: ["kernel32.dll", contract]);
-            var analysis = DependencyGraph.Open(path, [], directory);
-            var result = analysis.GetDependencies(analysis.Root.Image);
-            Assert.That(result.Error, Is.Null);
-            foreach (var name in new[] { "kernel32.dll", contract })
-            {
-                var module = new DisplayModuleInfo(result.Imports.Single(import => import.Name == name));
-                Assert.That(module.Data.Resolution.Status, Is.EqualTo(ResolutionStatus.ArchitectureMismatch));
-                Assert.That(module.HasErrors, Is.True);
-                Assert.That(module.ModuleLabel, Is.EqualTo($"{module.ModuleName} (architecture mismatch)"));
-                Assert.That(module.Status, Does.Contain("architecture mismatch"));
-            }
-        }
-        finally
-        {
-            Directory.Delete(directory, recursive: true);
+            var module = new DisplayModuleInfo(result.Imports.Single(import => import.Name == name));
+            Assert.That(module.Data.Resolution.Status, Is.EqualTo(ResolutionStatus.ArchitectureMismatch));
+            Assert.That(module.HasErrors, Is.True);
+            Assert.That(module.ModuleLabel, Is.EqualTo($"{module.ModuleName} (architecture mismatch)"));
+            Assert.That(module.Status, Does.Contain("architecture mismatch"));
         }
     }
 
@@ -123,30 +164,34 @@ public sealed class ModuleDisplayTests
         Assert.That(repeated.Key, Is.EqualTo(child.Key));
     }
 
-    [TestCase(ResolutionStatus.Missing, "missing, delay-loaded")]
-    [TestCase(ResolutionStatus.ArchitectureMismatch, "architecture mismatch")]
-    public void RequiredImportsTakePrecedenceOnlyInTheList(ResolutionStatus status, string reason)
+    [TestCase(ResolutionStatus.Missing, "missing, delay-loaded", "is delay-loaded")]
+    [TestCase(ResolutionStatus.ArchitectureMismatch, "architecture mismatch", "architecture mismatch")]
+    public void RequiredImportsTakePrecedenceOnlyInTheList(ResolutionStatus status, string reason, string tooltip)
     {
         var delayed = new Dependency("Shared.dll", ModuleResolution.Unresolved(status), ModuleFlag.DelayLoad);
         var required = new Dependency("Shared.dll", ModuleResolution.Unresolved(status));
         var entry = new DisplayModuleInfo(delayed);
-        var first = new ModuleTreeViewItem(entry, import: delayed);
+        var first = new ModuleTreeNode(entry, import: delayed);
         entry.IncludeImport(required);
         Assert.That(entry.HasErrors, Is.True);
         Assert.That(entry.Flags.HasFlag(ModuleFlag.DelayLoad), Is.False);
-        var second = new ModuleTreeViewItem(entry, import: required);
+        var second = new ModuleTreeNode(entry, import: required);
 
         Assert.That(first.Module.ModuleLabel, Is.EqualTo($"Shared.dll ({reason})"));
+        Assert.That(first.Module.Status, Does.Contain(tooltip));
+        Assert.That(first.Module.StatusIcon, Is.EqualTo(IconKind.Missing));
+        Assert.That(first.Module.AdditionalStatusIcon, Is.EqualTo(IconKind.DelayLoad));
+        Assert.That(entry.AdditionalStatusIcon, Is.Null);
         Assert.That(first.Module.HasErrors, Is.False);
         Assert.That(second.Module.HasErrors, Is.True);
-        Assert.That(ModuleTreeViewItem.FindListEntry([first, second], entry), Is.SameAs(second));
+        Assert.That(ModuleTreeNode.FindListEntry([first, second], entry), Is.SameAs(second));
     }
 
-    private static ModuleTreeViewItem FixtureNode(string file, ModuleTreeViewItem parent = null, string name = null)
+    private static ModuleTreeNode FixtureNode(string file, ModuleTreeNode parent = null, string name = null)
     {
         var image = PeSnapshot.Read(TestEnvironment.TestDataPath(file), PeReadOptions.Headers);
         var strategy = parent == null ? ModuleSearchStrategy.ROOT : ModuleSearchStrategy.ApplicationDirectory;
-        return new ModuleTreeViewItem(new DisplayModuleInfo(new Dependency(name ?? file, ModuleResolution.Resolved(image, strategy))), parent);
+        return new ModuleTreeNode(new DisplayModuleInfo(new Dependency(name ?? file, ModuleResolution.Resolved(image, strategy))), parent);
     }
 
     [TestCase(false, false)]
@@ -164,11 +209,11 @@ public sealed class ModuleDisplayTests
         var secondEntry = useAlias
             ? new DisplayModuleInfo(new Dependency("Alias.dll", ModuleResolution.Resolved(first.Module.Data.Image, ModuleSearchStrategy.ApplicationDirectory)))
             : first.ListEntry;
-        var second = addSecondLater ? null : new ModuleTreeViewItem(secondEntry, right);
+        var second = addSecondLater ? null : new ModuleTreeNode(secondEntry, right);
 
         var missing = new Dependency("Missing.dll", ModuleResolution.Unresolved(ResolutionStatus.Missing));
-        _ = new ModuleTreeViewItem(new DisplayModuleInfo(missing), first);
-        second ??= new ModuleTreeViewItem(secondEntry, right);
+        _ = new ModuleTreeNode(new DisplayModuleInfo(missing), first);
+        second ??= new ModuleTreeNode(secondEntry, right);
 
         foreach (var node in new[] { first, second, left, right, root })
         {
@@ -187,12 +232,12 @@ public sealed class ModuleDisplayTests
         var root = FixtureNode("changepk.exe");
         var first = FixtureNode("apisetschema.v2.dll", root);
         var second = FixtureNode("apisetschema.v4.dll", first);
-        var backReference = new ModuleTreeViewItem(first.ListEntry, second);
+        var backReference = new ModuleTreeNode(first.ListEntry, second);
         Assert.That(backReference.IsCycle, Is.True);
         Assert.That(root.HasChildErrors, Is.False);
 
         var missing = new Dependency("Missing.dll", ModuleResolution.Unresolved(ResolutionStatus.Missing));
-        _ = new ModuleTreeViewItem(new DisplayModuleInfo(missing), second);
+        _ = new ModuleTreeNode(new DisplayModuleInfo(missing), second);
 
         Assert.That(backReference.HasChildErrors, Is.True);
         Assert.That(first.HasChildErrors, Is.True);
@@ -210,11 +255,11 @@ public sealed class ModuleDisplayTests
         var missing = new Dependency("Shared.dll", ModuleResolution.Resolved(image, ModuleSearchStrategy.ApplicationDirectory), ModuleFlag.MissingImports);
         var entry = new DisplayModuleInfo(missingFirst ? missing : valid);
 
-        ModuleTreeViewItem AddBranch(string file, Dependency import)
+        ModuleTreeNode AddBranch(string file, Dependency import)
         {
             var parent = FixtureNode(file, root);
             entry.IncludeImport(import);
-            return new ModuleTreeViewItem(entry, parent, import);
+            return new ModuleTreeNode(entry, parent, import);
         }
 
         var first = AddBranch("apisetschema.v2.dll", missingFirst ? missing : valid);
@@ -224,17 +269,17 @@ public sealed class ModuleDisplayTests
         Assert.That(first.ParentModule.HasChildErrors, Is.EqualTo(missingFirst));
         Assert.That(second.ParentModule.HasChildErrors, Is.EqualTo(!missingFirst));
         Assert.That(entry.HasErrors, Is.True);
-        Assert.That(ModuleTreeViewItem.FindListEntry([first, second], entry), Is.SameAs(missingFirst ? first : second));
+        Assert.That(ModuleTreeNode.FindListEntry([first, second], entry), Is.SameAs(missingFirst ? first : second));
 
         var requester = (missingFirst ? first : second).ParentModule;
         var otherBranch = FixtureNode("SystemSettings.exe", root);
-        var repeatedRequester = new ModuleTreeViewItem(requester.ListEntry, otherBranch);
+        var repeatedRequester = new ModuleTreeNode(requester.ListEntry, otherBranch);
         Assert.That(repeatedRequester.HasChildErrors, Is.True);
         Assert.That(otherBranch.HasChildErrors, Is.True);
 
         // Both branches get the child warning, but the missing export still takes priority.
         var child = new Dependency("Missing.dll", ModuleResolution.Unresolved(ResolutionStatus.Missing));
-        _ = new ModuleTreeViewItem(new DisplayModuleInfo(child), first);
+        _ = new ModuleTreeNode(new DisplayModuleInfo(child), first);
         Assert.That(first.Module.TreeStatusIcon, Is.EqualTo(missingFirst ? IconKind.Missing : IconKind.Warning));
         Assert.That(second.Module.TreeStatusIcon, Is.EqualTo(missingFirst ? IconKind.Warning : IconKind.Missing));
         Assert.That(entry.StatusIcon, Is.EqualTo(IconKind.Missing));
@@ -247,8 +292,8 @@ public sealed class ModuleDisplayTests
         var left = FixtureNode("apisetschema.v2.dll", root);
         var right = FixtureNode("apisetschema.v4.dll", root);
         var first = FixtureNode("DevicePairingFolder.dll", left);
-        var repeated = new ModuleTreeViewItem(first.ListEntry, right);
-        var cycle = new ModuleTreeViewItem(right.ListEntry, repeated);
+        var repeated = new ModuleTreeNode(first.ListEntry, right);
+        var cycle = new ModuleTreeNode(right.ListEntry, repeated);
 
         Assert.That(first.IsCycle, Is.False);
         Assert.That(repeated.IsCycle, Is.False);

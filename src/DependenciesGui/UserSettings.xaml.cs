@@ -13,10 +13,13 @@ public sealed partial class UserSettingsViewModel : ObservableObject
     private bool recursiveAnalysisByDefault = Settings.Default.RecursiveAnalysisByDefault;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanEditDepth))]
     private bool infiniteDepth = Settings.Default.InfiniteDepth;
 
     [ObservableProperty]
     private int treeDepth = Math.Max(1, Settings.Default.TreeDepth);
+
+    public bool CanEditDepth => !InfiniteDepth;
 
     public void Save()
     {
@@ -44,7 +47,7 @@ public sealed partial class UserSettings : Window
     [RelayCommand]
     private void Save()
     {
-        if (!Preferences.InfiniteDepth && (Validation.GetHasError(TreeDepthValue) || Preferences.TreeDepth < 1))
+        if (Preferences.CanEditDepth && (Validation.GetHasError(TreeDepthValue) || Preferences.TreeDepth < 1))
         {
             MessageBox.Show(this, "Enter a whole number of at least 1 for the recursive analysis depth.", Title);
             TreeDepthValue.Focus();

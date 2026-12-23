@@ -1,4 +1,5 @@
 using Dependencies.ClrPh;
+using System.Reflection.PortableExecutable;
 
 namespace Dependencies;
 
@@ -24,7 +25,15 @@ public sealed class PeSnapshot
 {
     public string Filepath { get; }
     public PeProperties Properties { get; }
-    public string Processor { get; }
+    public Machine Machine => (Machine)Properties.Machine;
+    public string Processor => Machine switch
+    {
+        Machine.I386 => "x86",
+        Machine.ArmThumb2 => "arm",
+        Machine.Arm64 => "arm64",
+        Machine.Amd64 => "amd64",
+        _ => "unknown"
+    };
     public bool IsClr { get; }
     public bool HasManagedMetadataError { get; }
     public IReadOnlyList<PeImportDll> Imports { get; }
@@ -104,7 +113,6 @@ public sealed class PeSnapshot
     {
         Filepath = stream.Name;
         Properties = reader.Properties;
-        Processor = reader.GetProcessor();
         IsClr = reader.IsClrDll();
         Imports = (options & (PeReadOptions.ImportModules | PeReadOptions.Imports)) != 0
             ? reader.GetImports(options.HasFlag(PeReadOptions.Imports)).AsReadOnly() : [];

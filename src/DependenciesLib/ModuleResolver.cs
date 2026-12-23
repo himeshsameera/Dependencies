@@ -195,8 +195,8 @@ public sealed class ModuleResolver
         if (entry != null)
             return entry.Path == SxsEntry.UnresolvedPath ? missing : Load(entry.Path, ModuleSearchStrategy.SxS);
 
-        var known = Phlib.GetKnownDlls(Processor == "x86").Find(dll => string.Equals(dll, name, StringComparison.OrdinalIgnoreCase));
-        if (known != null)
+        var knownDlls = Processor == "x86" ? KnownDlls.Wow64 : KnownDlls.Native;
+        if (knownDlls.TryGetValue(name, out var known))
             return Load(Path.Combine(SystemDirectory, known), ModuleSearchStrategy.WellKnownDlls);
 
         if (Path.IsPathFullyQualified(name))
@@ -208,7 +208,7 @@ public sealed class ModuleResolver
 
         if (declaringAssembly != null)
         {
-            var runtime = FindPe.GetFrameworkProbeDirectory(declaringAssembly, name, Processor);
+            var runtime = managed.GetFrameworkProbeDirectory(declaringAssembly, name);
             if (Probe(runtime, ModuleSearchStrategy.ClrRuntime) is { } framework)
                 return framework;
 

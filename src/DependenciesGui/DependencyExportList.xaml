@@ -1,69 +1,22 @@
-<local:DependencyCustomListView x:Class="Dependencies.DependencyExportList"
-                                xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                                xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-                                xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-                                xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-                                xmlns:properties="clr-namespace:Dependencies.Properties"
-                                xmlns:local="clr-namespace:Dependencies"
-                                xmlns:util="clr-namespace:Wpf.Util"
-                                mc:Ignorable="d"
-                                d:DesignHeight="300"
-                                d:DesignWidth="300"
-                                Style="{StaticResource DependencyCustomListViewStyle}" x:Name="SymbolList">
-  <local:DependencyCustomListView.InputBindings>
+<local:DependencyGrid x:Class="Dependencies.DependencyExportList"
+                      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                      xmlns:local="clr-namespace:Dependencies"
+                      x:Name="SymbolList" Style="{StaticResource DependencyGridStyle}">
+  <local:DependencyGrid.InputBindings>
     <KeyBinding Gesture="Ctrl+Shift+C" Command="{Binding SelectedItem.CopyNameCommand, ElementName=SymbolList}" />
     <KeyBinding Gesture="Alt+Enter" Command="{Binding SelectedItem.QueryApiCommand, ElementName=SymbolList}" />
-  </local:DependencyCustomListView.InputBindings>
-  <local:DependencyCustomListView.Resources>
-    <ContextMenu x:Key="ItemContextMenu" DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
-      <MenuItem Header="Copy"
-                Command="{Binding PlacementTarget.Tag.CopySelectedCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
-                InputGestureText="Ctrl+C" />
-      <MenuItem HeaderStringFormat="Copy {0}" Header="{Binding Name}"
-                Command="{Binding CopyNameCommand}" InputGestureText="Ctrl+Shift+C" />
-      <MenuItem Header="Select All" Command="ApplicationCommands.SelectAll" />
-      <Separator />
-      <MenuItem Header="_Undecorate C++ Functions" InputGestureText="F10" IsCheckable="True"
-                IsChecked="{Binding Source={x:Static properties:Settings.Default}, Path=Undecorate, Mode=TwoWay}" />
-      <Separator />
-      <MenuItem Header="Look up export on Microsoft Learn" Command="{Binding QueryApiCommand}" InputGestureText="Alt+Enter" />
-    </ContextMenu>
-  </local:DependencyCustomListView.Resources>
+  </local:DependencyGrid.InputBindings>
 
-  <local:DependencyCustomListView.View>
-    <GridView AllowsColumnReorder="true">
-      <GridViewColumn Width="65"
-                      Header="Exports"
-                      CellTemplate="{StaticResource IconWithStatus}"
-                      util:GridViewSort.PropertyName="Type">
-        <GridViewColumn.HeaderContainerStyle>
-          <Style TargetType="{x:Type GridViewColumnHeader}" BasedOn="{StaticResource LeftAlignHeader}">
-            <Setter Property="ToolTip" Value="Selected module's exports" />
-          </Style>
-        </GridViewColumn.HeaderContainerStyle>
-      </GridViewColumn>
-      <GridViewColumn Header="Ordinal"
-                      Width="140"
-                      util:GridViewSort.PropertyName="Ordinal"
-                      HeaderContainerStyle="{StaticResource LeftAlignHeader}">
-        <GridViewColumn.CellTemplate>
-          <DataTemplate>
-            <TextBlock Text="{Binding Ordinal, StringFormat={}{0} (0x{0:x04}) }"
-                       TextAlignment="Right"
-                       HorizontalAlignment="Right" />
-          </DataTemplate>
-        </GridViewColumn.CellTemplate>
-      </GridViewColumn>
-      <GridViewColumn Header="Function"
-                      Width="250"
-                      DisplayMemberBinding="{Binding Name}"
-                      util:GridViewSort.PropertyName="Name"
-                      HeaderContainerStyle="{StaticResource LeftAlignHeader}" />
-      <GridViewColumn Header="VirtualAddress"
-                      Width="250"
-                      DisplayMemberBinding="{Binding VirtualAddress}"
-                      util:GridViewSort.PropertyName="VirtualAddress"
-                      HeaderContainerStyle="{StaticResource LeftAlignHeader}" />
-    </GridView>
-  </local:DependencyCustomListView.View>
-</local:DependencyCustomListView>
+  <local:DependencyGrid.Columns>
+    <DataGridTemplateColumn Width="65" SortMemberPath="Type" CellTemplate="{StaticResource IconWithStatus}">
+      <DataGridTemplateColumn.Header>
+        <TextBlock Text="Exports" ToolTip="Selected module's exports" />
+      </DataGridTemplateColumn.Header>
+    </DataGridTemplateColumn>
+    <DataGridTextColumn Header="Ordinal" Width="140" ElementStyle="{StaticResource RightAlignedText}"
+                        Binding="{Binding Ordinal, StringFormat={}{0} (0x{0:x04}), TargetNullValue=N/A}" />
+    <DataGridTextColumn Header="Function" Width="250" Binding="{Binding Name}" />
+    <DataGridTextColumn Header="VirtualAddress" Width="250" Binding="{Binding VirtualAddress}" />
+  </local:DependencyGrid.Columns>
+</local:DependencyGrid>

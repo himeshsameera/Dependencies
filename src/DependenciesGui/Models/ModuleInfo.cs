@@ -6,6 +6,7 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Reflection.PortableExecutable;
 using System.Windows;
 
 namespace Dependencies;
@@ -27,7 +28,8 @@ public sealed partial class DisplayModuleInfo : ObservableObject, IFilterable
     private const ModuleFlag ImportErrors = ModuleFlag.MissingImports | ModuleFlag.UnreadableImports;
     internal Dependency Data { get; }
     private PeProperties Image => Data.Image?.Properties;
-    private PeTypes? ImageType => (PeTypes?)Image?.Characteristics & (PeTypes.Dll | PeTypes.Executable);
+    private Characteristics? ImageType => (Characteristics?)Image?.Characteristics &
+        (Characteristics.Dll | Characteristics.ExecutableImage);
 
     internal DisplayModuleInfo(Dependency data)
     {
@@ -69,15 +71,16 @@ public sealed partial class DisplayModuleInfo : ObservableObject, IFilterable
         null => null,
         _ when Filepath.EndsWith(".sys", StringComparison.OrdinalIgnoreCase) => IconKind.Driver,
         _ when Data.Image.IsClr => IconKind.Assembly,
-        PeTypes.Dll or (PeTypes.Dll | PeTypes.Executable) => IconKind.Dll,
-        PeTypes.Executable => IconKind.Executable,
+        Characteristics.Dll or (Characteristics.Dll | Characteristics.ExecutableImage) => IconKind.Dll,
+        Characteristics.ExecutableImage => IconKind.Executable,
         _ => IconKind.Binary
     };
 
-    public IconKind? StatusIcon => Flags switch
+    public IconKind? StatusIcon => Data.Resolution.Status switch
     {
-        _ when Data.Resolution.Status == ResolutionStatus.UnresolvedTypeForwarder => IconKind.Forwarded,
-        _ when Data.Image == null || (Flags & (ImportErrors | ModuleFlag.SXSManifestError)) != 0 => IconKind.Missing,
+        ResolutionStatus.UnresolvedTypeForwarder => IconKind.Forwarded,
+        not ResolutionStatus.Resolved => IconKind.Missing,
+        _ when (Flags & (ImportErrors | ModuleFlag.SXSManifestError)) != 0 => IconKind.Missing,
         _ when Flags.HasFlag(ModuleFlag.DelayLoad) => IconKind.DelayLoad,
         _ => null
     };
@@ -102,23 +105,23 @@ public sealed partial class DisplayModuleInfo : ObservableObject, IFilterable
     public override string ToString() => ModuleName;
     public string FilterName => ModuleName;
 
-    public string Cpu => (ushort?)Image?.Machine switch
+    public string Cpu => Data.Image?.Machine switch
     {
         null => null,
-        0x014c => "i386",
-        0x8664 => "AMD64",
-        0x0200 => "IA64",
-        0x01c4 => "ARM Thumb-2",
-        0xAA64 => "ARM64",
+        Machine.I386 => "i386",
+        Machine.Amd64 => "AMD64",
+        Machine.IA64 => "IA64",
+        Machine.ArmThumb2 => "ARM Thumb-2",
+        Machine.Arm64 => "ARM64",
         _ => "Unknown"
     };
 
     public string Type => ImageType switch
     {
         null => null,
-        PeTypes.Dll => "Dll",
-        PeTypes.Executable => "Executable",
-        PeTypes.Dll | PeTypes.Executable => "Dll; Executable",
+        Characteristics.Dll => "Dll",
+        Characteristics.ExecutableImage => "Executable",
+        Characteristics.Dll | Characteristics.ExecutableImage => "Dll; Executable",
         _ => ""
     };
 
@@ -129,19 +132,25 @@ public sealed partial class DisplayModuleInfo : ObservableObject, IFilterable
     public int? Subsystem => Image?.Subsystem;
     public string SubsystemVersion => Image?.SubsystemVersion is { } version ? $"{version.Item1}.{version.Item2}" : null;
     public int? Checksum => Image?.Checksum;
-    public bool? CorrectChecksum => Image?.ChecksumVerified == true ? Image.CorrectChecksum : null;
-
-    public string Status => Flags switch
+    public string ChecksumText => Image switch
     {
-        _ when Data.Resolution.Status == ResolutionStatus.ArchitectureMismatch =>
+        null => "N/A",
+        { ChecksumVerified: false } => $"0x{Checksum:x08}",
+        { CorrectChecksum: true } => $"0x{Checksum:x08} (correct)",
+        _ => $"0x{Checksum:x08} (incorrect)"
+    };
+
+    public string Status => Data.Resolution.Status switch
+    {
+        ResolutionStatus.ArchitectureMismatch =>
             $"{ModuleName} cannot be loaded due to an architecture mismatch.",
-        _ when Data.Resolution.Status == ResolutionStatus.UnresolvedTypeForwarder =>
+        ResolutionStatus.UnresolvedTypeForwarder =>
             $"The importing assembly only forwards types to {Data.Name}.\n" +
             $"Code that requests those types may fail because {Data.Name} could not be resolved.",
         _ when IsUnresolvedDelayLoad => $"{Data.Name} is delay-loaded and could not be found.\n" +
             "The importing module can load without it.\n" +
             $"Features that call functions from {Data.Name} may fail.",
-        _ when Data.Resolution.Status == ResolutionStatus.Missing => $"{Data.Name} module could not be found on disk",
+        ResolutionStatus.Missing => $"{Data.Name} module could not be found on disk",
         _ when Flags.HasFlag(ModuleFlag.UnreadableImports) => $"Some imports from {Filepath} are unreadable in the importing module.",
         _ when Flags.HasFlag(ModuleFlag.MissingImports) => $"{Filepath} module has missing imports",
         _ when Flags.HasFlag(ModuleFlag.DelayLoad) => $"{Filepath} module is delay-load",

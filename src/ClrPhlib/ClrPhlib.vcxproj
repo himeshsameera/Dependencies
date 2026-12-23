@@ -39,7 +39,6 @@
     <ClCompile>
       <PreprocessorDefinitions Condition="'$(Configuration)' == 'Debug'">_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <PreprocessorDefinitions Condition="'$(Configuration)' != 'Debug'">NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(ProjectDir)include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <!-- C++/CLI cannot import static virtual interface members on .NET types such as String. -->
       <DisableSpecificWarnings>4679;%(DisableSpecificWarnings)</DisableSpecificWarnings>
       <BasicRuntimeChecks>Default</BasicRuntimeChecks>
@@ -51,12 +50,6 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClInclude Include="include\ApiSet.h" />
-    <ClInclude Include="include\ClrPhlib.h" />
-    <ClInclude Include="include\PeReader.h" />
-    <ClInclude Include="include\SymbolDemangler.h" />
-  </ItemGroup>
-  <ItemGroup>
     <ClCompile Include="main.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -66,7 +59,22 @@
       <LinkLibraryDependencies>true</LinkLibraryDependencies>
     </ProjectReference>
   </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="ApiSet.h" />
+    <ClInclude Include="ClrPhlib.h" />
+    <ClInclude Include="HostFxr.h" />
+    <ClInclude Include="PeReader.h" />
+    <ClInclude Include="SymbolDemangler.h" />
+  </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <!-- The SDK ships hostfxr.h alongside the C++/CLI host in the resolved host pack. -->
+  <Target Name="IncludeHostFxrHeaders" AfterTargets="ResolveFrameworkReferences">
+    <ItemGroup>
+      <ClCompile>
+        <AdditionalIncludeDirectories>$([System.IO.Path]::GetDirectoryName('$(IjwHostSourcePath)'));%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      </ClCompile>
+    </ItemGroup>
+  </Target>
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
 </Project>

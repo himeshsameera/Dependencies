@@ -7,9 +7,7 @@
     <ResourceDictionary>
       <ResourceDictionary.MergedDictionaries>
         <ResourceDictionary Source="Icons.xaml" />
-
-        <!-- Import themes for DependencyCustomListView forms -->
-        <ResourceDictionary Source="pack://application:,,,/DependenciesGui;component/DependencyCustomListView.xaml" />
+        <ResourceDictionary Source="GridStyles.xaml" />
       </ResourceDictionary.MergedDictionaries>
       <BooleanToVisibilityConverter x:Key="BooleanToVisibility" />
     </ResourceDictionary>

@@ -211,7 +211,7 @@ private:
 
 public ref struct PeProperties sealed
 {
-    initonly Int16 Machine;
+    initonly UInt16 Machine;
     initonly Boolean IsArm64X;
     initonly Int64 ImageBase;
     initonly Int32 SizeOfImage;
@@ -221,7 +221,7 @@ public ref struct PeProperties sealed
     initonly Boolean CorrectChecksum;
     initonly Int16 Subsystem;
     initonly Tuple<Int16, Int16>^ SubsystemVersion;
-    initonly Int16 Characteristics;
+    initonly UInt16 Characteristics;
     initonly UInt64 FileSize;
 
 internal:
@@ -287,19 +287,6 @@ public:
         PIMAGE_DATA_DIRECTORY directory;
         return m_Impl && m_Impl->loaded && NT_SUCCESS(PhGetMappedImageDataEntry(&m_Impl->image,
             IMAGE_DIRECTORY_ENTRY_COM_DESCRIPTOR, &directory)) && directory->VirtualAddress != 0;
-    }
-
-    // Architecture of the input image.
-    String^ GetProcessor()
-    {
-        switch (static_cast<USHORT>(Properties->Machine))
-        {
-            case IMAGE_FILE_MACHINE_I386: return "x86";
-            case IMAGE_FILE_MACHINE_ARMNT: return "arm";
-            case IMAGE_FILE_MACHINE_ARM64: return "arm64";
-            case IMAGE_FILE_MACHINE_AMD64: return "amd64";
-            default: return "unknown";
-        }
     }
 
     ApiSetSchema^ GetApiSetSchema()

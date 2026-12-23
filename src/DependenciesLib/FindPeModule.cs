@@ -36,10 +36,8 @@ public static class FindPe
         ["amd64"] = (Path.Combine(FrameworkRoot, "Framework64") + Path.DirectorySeparatorChar, "GAC_64"),
         ["arm64"] = (Path.Combine(FrameworkRoot, "FrameworkArm64") + Path.DirectorySeparatorChar, "GAC_ARM64")
     };
-    internal static readonly string FrameworkGac = Path.Combine(FrameworkRoot, "assembly") + Path.DirectorySeparatorChar;
-    internal static readonly string LegacyGac = Path.Combine(Windows, "assembly") + Path.DirectorySeparatorChar;
-
-    internal static string GetGacStore(string processor) => FrameworkDirectories.GetValueOrDefault(processor).Store;
+    private static readonly string FrameworkGac = Path.Combine(FrameworkRoot, "assembly") + Path.DirectorySeparatorChar;
+    private static readonly string LegacyGac = Path.Combine(Windows, "assembly") + Path.DirectorySeparatorChar;
 
     // Framework and GAC locations can identify a runtime even without an mscorlib reference.
     internal static (string Processor, Version Version) GetInstalledFramework(string path)
@@ -81,13 +79,45 @@ public static class FindPe
         return default;
     }
 
-    public static string GetTargetProcessor(PeSnapshot root)
+    internal static AssemblySearchPaths GetFrameworkPaths(PeSnapshot image, string processor)
+    {
+        if (!image.IsClr)
+            return null;
+
+        // Framework facades and portable libraries can reference System.Runtime without mscorlib.
+        var version = image.GetMscorlibVersion(processor) ?? GetInstalledFramework(image.Filepath).Version;
+        if (version == null)
+            return null;
+
+        var useClr2 = version.Major == 2;
+        var runtime = GetFrameworkDirectory(processor, useClr2);
+        string[] directories = [runtime, Path.Combine(runtime, "WPF"), Path.Combine(runtime, "Facades")];
+        var store = FrameworkDirectories.GetValueOrDefault(processor).Store;
+        if (store == null || version.Major is not (2 or 4))
+            return new(directories, processor, version);
+
+        // CLR 4 searches its own GAC before the legacy stores. Only its folders use the v4.0_ prefix.
+        List<(string Directory, string Prefix)> gac = [];
+        if (!useClr2)
+        {
+            gac.Add((Path.Combine(FrameworkGac, store), "v4.0_"));
+            gac.Add((Path.Combine(FrameworkGac, "GAC_MSIL"), "v4.0_"));
+        }
+        gac.Add((Path.Combine(LegacyGac, store), ""));
+        gac.Add((Path.Combine(LegacyGac, "GAC_MSIL"), ""));
+        gac.Add((Path.Combine(LegacyGac, "GAC"), ""));
+        return new(directories, processor, version, gac);
+    }
+
+    public static string GetTargetProcessor(PeSnapshot root) => GetTargetProcessor(root, null);
+
+    internal static string GetTargetProcessor(PeSnapshot root, DotNetRuntime runtime)
     {
         if (!root.IsAnyCpu)
             return root.Processor;
 
         return GetInstalledFramework(root.Filepath).Processor
-            ?? ManagedAssemblySearch.GetHostProcessor(new FileInfo(root.Filepath))
+            ?? (runtime ?? new DotNetRuntime()).GetHostProcessor(root)
             ?? root.Processor;
     }
 
@@ -98,7 +128,7 @@ public static class FindPe
         _ => Environment.SystemDirectory
     };
 
-    internal static string GetFrameworkDirectory(string processorArch, bool useClr2)
+    private static string GetFrameworkDirectory(string processorArch, bool useClr2)
     {
         if (!FrameworkDirectories.TryGetValue(processorArch, out var framework))
             framework = FrameworkDirectories["x86"];
@@ -132,7 +162,8 @@ public static class FindPe
         };
     }
 
-    internal static string GetFrameworkProbeDirectory(PeSnapshot declaringAssembly, string moduleName, string processorArch)
+    internal static string GetFrameworkProbeDirectory(PeSnapshot declaringAssembly, string moduleName, string processorArch,
+        DotNetRuntime dotnet)
     {
         if (declaringAssembly == null || Path.GetFileName(moduleName) != moduleName)
             return null;
@@ -141,7 +172,7 @@ public static class FindPe
         if ((moduleName.Equals("mscorwks.dll", StringComparison.OrdinalIgnoreCase) ||
              moduleName.Equals("fusion.dll", StringComparison.OrdinalIgnoreCase)) &&
             declaringAssembly.GetMscorlibVersion(processorArch)?.Major == 2 &&
-            ManagedAssemblySearch.FindRuntimeConfig(new FileInfo(declaringAssembly.Filepath)).Config == null)
+            dotnet.GetConfiguration(declaringAssembly).Config == null)
             return GetFrameworkDirectory(processorArch, useClr2: true);
 
         var path = declaringAssembly.Filepath;

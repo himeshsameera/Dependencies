@@ -54,7 +54,7 @@ public sealed class ManagedRuntimeTests : ModuleTestFixture
     [TestCase(Machine.Amd64, "Framework64")]
     public void UsesClr2ForLegacyFrameworkAssembliesAndNativeHelpers(Machine machine, string framework)
     {
-        var path = Path.Combine(TempDirectory, "Legacy.dll");
+        var path = TempPath("Legacy.dll");
         ManagedTestImage.Write(path, machine, major: 2, references: ["mscorlib", "System"],
             imports: ["mscorwks.dll", "fusion.dll"]);
         var runtime = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
@@ -111,7 +111,7 @@ public sealed class ManagedRuntimeTests : ModuleTestFixture
     [Test]
     public void RuntimeConfigTakesPrecedenceOverClr2References()
     {
-        var path = Path.Combine(TempDirectory, "Configured.dll");
+        var path = TempPath("Configured.dll");
         ManagedTestImage.Write(path, Machine.Amd64, major: 2, references: ["mscorlib"], imports: ["mscorwks.dll"]);
         File.WriteAllText(Path.ChangeExtension(path, ".runtimeconfig.json"), """
             { "runtimeOptions": { "framework": { "name": "Microsoft.NETCore.App", "version": "999.0.0" } } }

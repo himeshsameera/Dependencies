@@ -7,29 +7,17 @@ namespace Dependencies.Test;
 
 [TestFixture]
 [Parallelizable(ParallelScope.All)]
-public sealed class ManagedArchitectureTests
+public sealed class ManagedArchitectureTests : ModuleTestFixture
 {
     private readonly BinaryCache cache = new();
-    private DirectoryInfo install;
-    private string shared;
-
-    [SetUp]
-    public void SetUp()
-    {
-        install = Directory.CreateTempSubdirectory("Dependencies.");
-        shared = CreateFramework("Microsoft.NETCore.App", "11.0.1");
-    }
 
     private string CreateFramework(string name, string version)
     {
-        var directory = install.CreateSubdirectory(Path.Combine("shared", name, version)).FullName;
+        var directory = Directory.CreateDirectory(Path.Combine(TempDirectory, "shared", name, version)).FullName;
         // hostfxr ignores incomplete framework installations without a dependency manifest.
         File.WriteAllText(Path.Combine(directory, name + ".deps.json"), "{}");
         return directory;
     }
-
-    [TearDown]
-    public void TearDown() => install.Delete(recursive: true);
 
     [TestCase(Machine.Amd64, CorFlags.ILOnly, false)]
     [TestCase(Machine.I386, CorFlags.ILOnly | CorFlags.Requires32Bit, false)]
@@ -37,10 +25,10 @@ public sealed class ManagedArchitectureTests
     [TestCase(Machine.I386, CorFlags.ILOnly, true)]
     public void PrivateAssembliesRespectFixedArchitecturesWithoutRuntimeConfig(Machine target, CorFlags flags, bool acceptsArm64)
     {
-        var host = Path.Combine(install.FullName, "Host.dll");
+        var host = TempPath("Host.dll");
         ManagedTestImage.Write(host, target, flags, references: ["Arm64", "Neutral"]);
-        ManagedTestImage.Write(Path.Combine(install.FullName, "Arm64.dll"), Machine.Arm64);
-        ManagedTestImage.Write(Path.Combine(install.FullName, "Neutral.dll"));
+        ManagedTestImage.Write(TempPath("Arm64.dll"), Machine.Arm64);
+        ManagedTestImage.Write(TempPath("Neutral.dll"));
 
         var image = cache.GetBinary(host);
         var search = new ManagedAssemblySearch(cache, image);
@@ -54,14 +42,15 @@ public sealed class ManagedArchitectureTests
     [TestCase(2)]
     public void StandaloneLibraryIgnoresApplicationsThatListItInTheirManifests(int applicationCount)
     {
-        var library = Path.Combine(install.FullName, "Library.dll");
-        var local = Path.Combine(install.FullName, "Controller.dll");
+        var library = TempPath("Library.dll");
+        var local = TempPath("Controller.dll");
         ManagedTestImage.Write(library, references: ["Controller"]);
         ManagedTestImage.Write(local);
-        ManagedTestImage.Write(Path.Combine(install.CreateSubdirectory("win").FullName, "Controller.dll"));
+        var win = Directory.CreateDirectory(TempPath("win"));
+        ManagedTestImage.Write(Path.Combine(win.FullName, "Controller.dll"));
         for (var i = 0; i < applicationCount; i++)
         {
-            var host = Path.Combine(install.FullName, $"App{i}");
+            var host = TempPath($"App{i}");
             File.Copy(TestEnvironment.TestDataPath("changepk.exe"), host + ".exe");
             File.WriteAllText(host + ".runtimeconfig.json", "{}");
             File.WriteAllText(host + ".deps.json", """
@@ -77,9 +66,29 @@ public sealed class ManagedArchitectureTests
 
         var image = cache.GetBinary(library);
         var resolver = new ModuleResolver(cache, image);
-        Assert.That(ManagedAssemblySearch.FindRuntimeConfig(new FileInfo(library)).Config, Is.Null);
+        Assert.That(DotNetRuntime.FindRuntimeConfig(new FileInfo(library)).Config, Is.Null);
         Assert.That(resolver.Processor, Is.EqualTo(image.Processor));
         Assert.That(resolver.ResolveAssembly(image, image.AssemblyReferences.Single()).Filepath, Is.EqualTo(local));
+    }
+
+    [Test]
+    public void RuntimeDiscoveryIsSharedByArchitectureAndAssemblyProbesUntilRefresh()
+    {
+        var path = TempPath("Tool.dll");
+        ManagedTestImage.Write(path, references: ["Arm64"]);
+        var arm64 = WriteModule("Arm64.dll", Machine.Arm64);
+        var image = cache.GetBinary(path);
+        var reference = image.AssemblyReferences.Single();
+        var standalone = new ModuleResolver(cache, image);
+
+        // Adding an x64 apphost after architecture detection must not change the first lazy lookup.
+        File.Copy(TestEnvironment.TestDataPath("changepk.exe"), TempPath("Tool.exe"));
+        File.WriteAllText(TempPath("Tool.runtimeconfig.json"), "{}");
+        Assert.That(standalone.ResolveAssembly(image, reference).Filepath, Is.EqualTo(arm64));
+
+        var refreshed = new ModuleResolver(cache, image);
+        Assert.That(refreshed.Processor, Is.EqualTo("amd64"));
+        Assert.That(refreshed.ResolveAssembly(image, reference).Status, Is.EqualTo(ResolutionStatus.Missing));
     }
 
     [TestCase(false, false)]
@@ -87,8 +96,7 @@ public sealed class ManagedArchitectureTests
     [TestCase(false, true)]
     public void UsesAppHostArchitectureUnlessTheAssemblyRequires32Bit(bool x86Host, bool requires32Bit)
     {
-        var app = install.FullName;
-        var path = Path.Combine(app, "Example.dll");
+        var path = TempPath("Example.dll");
         var launcher = x86Host
             ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.SystemX86), "cmd.exe")
             : TestEnvironment.TestDataPath("changepk.exe");
@@ -121,8 +129,8 @@ public sealed class ManagedArchitectureTests
     [TestCase(CorFlags.ILOnly | CorFlags.Requires32Bit | CorFlags.Prefers32Bit, Environment.SpecialFolder.SystemX86)]
     public void ResolvesManagedExecutablesWithoutRuntimeConfig(CorFlags flags, Environment.SpecialFolder system)
     {
-        var path = Path.Combine(install.FullName, "Example.exe");
-        var helper = Path.Combine(install.FullName, "Helper.dll");
+        var path = TempPath("Example.exe");
+        var helper = TempPath("Helper.dll");
         ManagedTestImage.Write(path, flags: flags);
         ManagedTestImage.Write(helper, system == Environment.SpecialFolder.SystemX86 ? Machine.I386 :
             RuntimeInformation.OSArchitecture == Architecture.Arm64 ? Machine.Arm64 : Machine.Amd64);
@@ -138,10 +146,10 @@ public sealed class ManagedArchitectureTests
     [Test]
     public void AnyCpuExecutableAcceptsOnlyArchitectureNeutralI386Netmodules()
     {
-        var path = Path.Combine(install.FullName, "Host.exe");
+        var path = TempPath("Host.exe");
         ManagedTestImage.Write(path);
-        ManagedTestImage.Write(Path.Combine(install.FullName, "Part.netmodule"), netmodule: true);
-        ManagedTestImage.Write(Path.Combine(install.FullName, "X86.netmodule"),
+        ManagedTestImage.Write(TempPath("Part.netmodule"), netmodule: true);
+        ManagedTestImage.Write(TempPath("X86.netmodule"),
             flags: CorFlags.ILOnly | CorFlags.Requires32Bit, netmodule: true);
 
         var resolver = new ModuleResolver(cache, cache.GetBinary(path));
@@ -163,7 +171,7 @@ public sealed class ManagedArchitectureTests
         {
             var path = Path.Combine(windows, root, relative);
             Assert.That(FindPe.GetInstalledFramework(path).Processor, Is.EqualTo(processor), path);
-            Assert.That(FindPe.GetInstalledFramework(Path.Combine(install.FullName, root, relative)).Processor, Is.Null);
+            Assert.That(FindPe.GetInstalledFramework(Path.Combine(TempDirectory, root, relative)).Processor, Is.Null);
         }
     }
 
@@ -189,8 +197,9 @@ public sealed class ManagedArchitectureTests
     [Test]
     public void AnyCpuFrameworkLibraryUsesItsInstallationsX86Host()
     {
+        var shared = CreateFramework("Microsoft.NETCore.App", "11.0.1");
         var system = Environment.GetFolderPath(Environment.SpecialFolder.SystemX86);
-        File.Copy(Path.Combine(system, "cmd.exe"), Path.Combine(install.FullName, "dotnet.exe"));
+        File.Copy(Path.Combine(system, "cmd.exe"), TempPath("dotnet.exe"));
         File.WriteAllText(Path.Combine(shared, "Microsoft.NETCore.App.runtimeconfig.json"), "{}");
         var library = Path.Combine(shared, "Facade.dll");
         ManagedTestImage.Write(library, imports: ["user32.dll"]);
@@ -204,31 +213,31 @@ public sealed class ManagedArchitectureTests
     [Test]
     public void OrdinaryFolderNamedSdkDoesNotOverrideApplicationConfiguration()
     {
-        var folder = install.CreateSubdirectory(@"sdk\App");
+        var folder = Directory.CreateDirectory(TempPath(@"sdk\App"));
         var app = new FileInfo(Path.Combine(folder.FullName, "App.dll"));
         var config = Path.ChangeExtension(app.FullName, ".runtimeconfig.json");
         File.WriteAllText(config, "{}");
 
-        var (selected, root) = ManagedAssemblySearch.FindRuntimeConfig(app);
+        var (selected, root) = DotNetRuntime.FindRuntimeConfig(app);
         Assert.That(root, Is.Null);
         Assert.That(selected, Is.EqualTo(config));
     }
 
-    private string CreateSdk()
+    private (string Sdk, string Shared) CreateSdk()
     {
-        File.Copy(TestEnvironment.TestDataPath("changepk.exe"), Path.Combine(install.FullName, "dotnet.exe"));
-        var sdk = install.CreateSubdirectory(@"sdk\11.0.100").FullName;
+        File.Copy(TestEnvironment.TestDataPath("changepk.exe"), TempPath("dotnet.exe"));
+        var sdk = Directory.CreateDirectory(TempPath(@"sdk\11.0.100")).FullName;
         File.WriteAllText(Path.Combine(sdk, "dotnet.runtimeconfig.json"), """
             { "runtimeOptions": { "framework": { "name": "Microsoft.NETCore.App", "version": "11.0.0" } } }
             """);
-        return sdk;
+        return (sdk, CreateFramework("Microsoft.NETCore.App", "11.0.1"));
     }
 
     [TestCase(true)]
     [TestCase(false)]
     public void RuntimeTargetOverridesThePortableStubAndExposesNativeImports(bool inSdk)
     {
-        var directory = inSdk ? CreateSdk() : install.FullName;
+        var directory = inSdk ? CreateSdk().Sdk : TempDirectory;
         var host = Path.Combine(directory, "Tool.dll");
         ManagedTestImage.Write(host, inSdk ? Machine.Amd64 : Machine.I386, references: ["Controller"]);
         ManagedTestImage.Write(Path.Combine(directory, "Controller.dll"));
@@ -249,7 +258,7 @@ public sealed class ManagedArchitectureTests
             }
             """);
 
-        var analysis = DependencyGraph.Open(host, [], directory);
+        var analysis = DependencyGraph.Open(host);
         var controller = analysis.GetDependencies(analysis.Root.Image).Imports.Single(module => module.IsAssemblyReference).Image;
         Assert.That(controller?.Filepath, Is.EqualTo(implementation));
         Assert.That(analysis.GetDependencies(controller).Imports.Select(module => module.Name), Does.Contain("advapi32.dll"));
@@ -260,7 +269,7 @@ public sealed class ManagedArchitectureTests
     [TestCase(Machine.I386, "win")]
     public void RuntimeTargetsUseTheApplicationsArchitectureAndLocalPath(Machine machine, string expectedFolder)
     {
-        var sdk = CreateSdk();
+        var sdk = CreateSdk().Sdk;
         var host = Path.Combine(sdk, "Tool.dll");
         var flags = machine == Machine.I386 ? CorFlags.ILOnly | CorFlags.Requires32Bit : CorFlags.ILOnly;
         ManagedTestImage.Write(host, machine, flags, references: ["Helper"]);
@@ -290,7 +299,7 @@ public sealed class ManagedArchitectureTests
     [Test]
     public void RuntimeTargetsCannotEscapeTheDeploymentDirectory()
     {
-        var sdk = CreateSdk();
+        var sdk = CreateSdk().Sdk;
         var host = Path.Combine(sdk, "Tool.dll");
         ManagedTestImage.Write(host, references: ["Helper"]);
         ManagedTestImage.Write(Path.Combine(Directory.GetParent(sdk).FullName, "Helper.dll"));
@@ -311,15 +320,17 @@ public sealed class ManagedArchitectureTests
     [TestCase("Disable", false)]
     public void DesktopAndApplicationMustAgreeOnOneCoreRuntime(string policy, bool compatible)
     {
-        var sdk = CreateSdk();
+        var (sdk, shared) = CreateSdk();
         var host = Path.Combine(sdk, "Tool.dll");
-        ManagedTestImage.Write(host, references: ["Core", "OnlyInTen"]);
+        ManagedTestImage.Write(host, references: ["Core", "OnlyInTen", "Desktop"]);
         var earlier = CreateFramework("Microsoft.NETCore.App", "10.0.0");
         ManagedTestImage.Write(Path.Combine(earlier, "Core.dll"), major: 10);
         ManagedTestImage.Write(Path.Combine(earlier, "OnlyInTen.dll"));
-        var expected = Path.Combine(shared, "Core.dll");
-        ManagedTestImage.Write(expected, major: 11);
+        var expectedCore = Path.Combine(shared, "Core.dll");
+        ManagedTestImage.Write(expectedCore, major: 11);
         var desktop = CreateFramework("Microsoft.WindowsDesktop.App", "11.0.1");
+        var expectedDesktop = Path.Combine(desktop, "Desktop.dll");
+        ManagedTestImage.Write(expectedDesktop);
         File.WriteAllText(Path.Combine(desktop, "Microsoft.WindowsDesktop.App.runtimeconfig.json"), """
             { "runtimeOptions": {
               "rollForward": "LatestPatch",
@@ -335,14 +346,15 @@ public sealed class ManagedArchitectureTests
 
         var image = cache.GetBinary(host);
         var resolver = new ManagedAssemblySearch(cache, image);
-        Assert.That(resolver.Resolve(image.AssemblyReferences[0])?.Filepath, Is.EqualTo(compatible ? expected : null));
+        Assert.That(resolver.Resolve(image.AssemblyReferences[0])?.Filepath, Is.EqualTo(compatible ? expectedCore : null));
         Assert.That(resolver.Resolve(image.AssemblyReferences[1]), Is.Null);
+        Assert.That(resolver.Resolve(image.AssemblyReferences[2])?.Filepath, Is.EqualTo(compatible ? expectedDesktop : null));
     }
 
     [Test]
     public void ApplicationConfigWithCommentsTakesPrecedenceOverSdkDefaults()
     {
-        var sdk = CreateSdk();
+        var (sdk, shared) = CreateSdk();
         var library = Path.Combine(sdk, "Tool.dll");
         ManagedTestImage.Write(library, references: ["Shared"]);
         File.WriteAllText(Path.ChangeExtension(library, ".runtimeconfig.json"), """
@@ -365,8 +377,8 @@ public sealed class ManagedArchitectureTests
     public void LegacyRuntimeConfigUsesOnlyCompleteFrameworksFromTheTargetsInstallation()
     {
         var x86 = Environment.GetFolderPath(Environment.SpecialFolder.SystemX86);
-        File.Copy(Path.Combine(x86, "cmd.exe"), Path.Combine(install.FullName, "dotnet.exe"));
-        var sdk = install.CreateSubdirectory(@"sdk\6.0.100").FullName;
+        File.Copy(Path.Combine(x86, "cmd.exe"), TempPath("dotnet.exe"));
+        var sdk = Directory.CreateDirectory(TempPath(@"sdk\6.0.100")).FullName;
         var path = Path.Combine(sdk, "Tool.dll");
         ManagedTestImage.Write(path, references: ["Shared"]);
         const string config = """
@@ -381,7 +393,7 @@ public sealed class ManagedArchitectureTests
         // Even when a newer global patch is installed, an x86 target must not bind to
         // the analyzer's framework. The newer target-local folder lacks a deps manifest.
         var expected = Path.Combine(CreateFramework("Microsoft.NETCore.App", "6.0.0"), "Shared.dll");
-        var incomplete = install.CreateSubdirectory(@"shared\Microsoft.NETCore.App\6.0.999").FullName;
+        var incomplete = Directory.CreateDirectory(TempPath(@"shared\Microsoft.NETCore.App\6.0.999")).FullName;
         ManagedTestImage.Write(expected);
         ManagedTestImage.Write(Path.Combine(incomplete, "Shared.dll"));
 
@@ -394,7 +406,7 @@ public sealed class ManagedArchitectureTests
     [Test]
     public void ModernDotNetAcceptsEqualOrNewerVersionsForPrivateAndSharedAssemblies()
     {
-        var sdk = CreateSdk();
+        var (sdk, shared) = CreateSdk();
         var host = Path.Combine(sdk, "Tool.dll");
         var library = typeof(CliWrap.Cli).Assembly;
         var identity = library.GetName();
@@ -419,7 +431,7 @@ public sealed class ManagedArchitectureTests
     [TestCase(Machine.Arm64)]
     public void SharedFrameworkRequiresCompatibleHostAndAssemblies(Machine target)
     {
-        var sdk = CreateSdk();
+        var (sdk, shared) = CreateSdk();
         var library = Path.Combine(sdk, "Tool.dll");
         ManagedTestImage.Write(library, target, references: ["Shared", "X64", "Arm64", "Private"]);
         ManagedTestImage.Write(Path.Combine(shared, "Shared.dll"));

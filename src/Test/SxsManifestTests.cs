@@ -1,6 +1,5 @@
 using NUnit.Framework;
 using System.IO;
-using System.Text;
 using System.Xml.Linq;
 
 namespace Dependencies.Test;
@@ -43,8 +42,7 @@ public sealed class SxsManifestTests
     public void PreservesNamespacesForUndeclaredAssemblyV3Prefix()
     {
         var image = PeSnapshot.Read(TestEnvironment.TestDataPath("changepk.exe"), PeReadOptions.Manifest);
-        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(image.Manifest));
-        var document = SxsManifest.ParseSxsManifest(stream, image.Processor);
+        var document = SxsManifest.ParseSxsManifest(image.Manifest, image.Processor);
 
         XNamespace assembly = "urn:schemas-microsoft-com:asm.v3";
         XNamespace settings = "http://schemas.microsoft.com/SMI/2005/WindowsSettings";

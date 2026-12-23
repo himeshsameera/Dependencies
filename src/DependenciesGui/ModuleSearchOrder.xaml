@@ -3,13 +3,12 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         WindowStartupLocation="CenterOwner"
         Title="Module search order" MinHeight="200" MinWidth="600" Height="400" SizeToContent="Width">
-  <ListView Name="OrderedModules" Margin="20">
-    <ListView.View>
-      <GridView>
-        <GridViewColumn Header="Module" DisplayMemberBinding="{Binding ModuleLabel}" />
-      </GridView>
-    </ListView.View>
-    <ListView.GroupStyle>
+  <DataGrid x:Name="OrderedModules" Margin="20"
+            Style="{StaticResource ReadOnlyGrid}" CanUserSortColumns="False">
+    <DataGrid.Columns>
+      <DataGridTextColumn Header="Module" Binding="{Binding ModuleLabel}" />
+    </DataGrid.Columns>
+    <DataGrid.GroupStyle>
       <GroupStyle>
         <GroupStyle.HeaderTemplate>
           <DataTemplate>
@@ -17,6 +16,6 @@
           </DataTemplate>
         </GroupStyle.HeaderTemplate>
       </GroupStyle>
-    </ListView.GroupStyle>
-  </ListView>
+    </DataGrid.GroupStyle>
+  </DataGrid>
 </Window>

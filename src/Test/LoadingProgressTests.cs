@@ -1,8 +1,8 @@
 using Dependencies.Properties;
 using NUnit.Framework;
 using System.Collections.Specialized;
+using System.ComponentModel;
 using System.IO;
-using System.Reflection.PortableExecutable;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -13,7 +13,7 @@ namespace Dependencies.Test;
 
 [TestFixture]
 [NonParallelizable]
-public sealed class LoadingProgressTests
+public sealed class LoadingProgressTests : ModuleTestFixture
 {
     [Test]
     [RequiresThread(ApartmentState.STA)]
@@ -30,7 +30,8 @@ public sealed class LoadingProgressTests
                     app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri(path, UriKind.Relative) });
 
                 AddResources("/DependenciesGui;component/Icons.xaml");
-                AddResources("/DependenciesGui;component/DependencyCustomListView.xaml");
+                AddResources("/DependenciesGui;component/GridStyles.xaml");
+                await CheckRowIconsAsync();
                 await CheckLoadingAsync();
             }
             finally
@@ -42,9 +43,24 @@ public sealed class LoadingProgressTests
         await test;
     }
 
-    private static async Task CheckLoadingAsync()
+    private static async Task CheckRowIconsAsync()
     {
-        var directory = Directory.CreateTempSubdirectory("Dependencies.").FullName;
+        var image = new Image { Style = (Style)Application.Current.FindResource("RowIcon") };
+        foreach (var kind in Enum.GetValues<IconKind>())
+        {
+            image.DataContext = kind;
+            await Dispatcher.Yield(DispatcherPriority.DataBind);
+            Assert.That(image.Source, Is.Not.Null, kind.ToString());
+            Assert.That(image.Visibility, Is.EqualTo(Visibility.Visible));
+        }
+
+        image.DataContext = null;
+        await Dispatcher.Yield(DispatcherPriority.DataBind);
+        Assert.That(image.Visibility, Is.EqualTo(Visibility.Collapsed));
+    }
+
+    private async Task CheckLoadingAsync()
+    {
         var showStatusBar = Settings.Default.ShowStatusBar;
         var recursive = Settings.Default.RecursiveAnalysisByDefault;
         var unlimited = Settings.Default.InfiniteDepth;
@@ -53,11 +69,10 @@ public sealed class LoadingProgressTests
             Settings.Default.ShowStatusBar = true;
             Settings.Default.RecursiveAnalysisByDefault = false;
             Settings.Default.InfiniteDepth = true;
-            var path = Path.Combine(directory, "Root.dll");
-            ManagedTestImage.Write(path, Machine.Amd64, references: ["Child"]);
-            ManagedTestImage.Write(Path.Combine(directory, "Child.dll"), Machine.Amd64, references: ["Grandchild"]);
-            ManagedTestImage.Write(Path.Combine(directory, "Grandchild.dll"), Machine.Amd64, references: ["Leaf"]);
-            ManagedTestImage.Write(Path.Combine(directory, "Leaf.dll"), Machine.Amd64, references: ["Missing"]);
+            var path = WriteAssembly("Root", "Child");
+            WriteAssembly("Child", "Grandchild");
+            WriteAssembly("Grandchild", "Leaf");
+            WriteAssembly("Leaf", "Missing");
 
             var main = new MainWindow();
             var other = new Window();
@@ -88,14 +103,14 @@ public sealed class LoadingProgressTests
             await refresh;
             CheckLoadingState(false);
 
-            var root = tab.DllTreeView.Items.OfType<ModuleTreeViewItem>().Single();
-            var child = root.Items.OfType<ModuleTreeViewItem>().Single();
+            var root = tab.Roots.Single();
+            var child = root.Children.Single();
             Assert.That(child.ChildrenLoaded, Is.False);
             tab.ModulesList.FilterText = "Root.dll";
             tab.ExpandAllNodesCommand.Execute(null);
             Assert.That(child.ChildrenLoaded, Is.True);
             Assert.That(tab.Modules.Cast<DisplayModuleInfo>().Single(), Is.SameAs(root.ListEntry));
-            var grandchild = child.Items.OfType<ModuleTreeViewItem>().Single();
+            var grandchild = child.Children.Single();
             Assert.That(grandchild.ChildrenLoaded, Is.False);
             CheckLoadingState(false);
 
@@ -117,10 +132,10 @@ public sealed class LoadingProgressTests
 
             // A second refresh must read the new file and discard the previous graph and warnings.
             tab.ModulesList.FilterText = "";
-            ManagedTestImage.Write(path, Machine.Amd64);
+            WriteAssembly("Root");
             await main.RefreshCommand.ExecuteAsync(null);
-            var refreshed = tab.DllTreeView.Items.OfType<ModuleTreeViewItem>().Single();
-            Assert.That(refreshed.Items, Is.Empty);
+            var refreshed = tab.Roots.Single();
+            Assert.That(refreshed.Children, Is.Empty);
             Assert.That(refreshed.HasChildErrors, Is.False);
             Assert.That(tab.Modules.Cast<DisplayModuleInfo>().Single(), Is.SameAs(refreshed.ListEntry));
             CheckLoadingState(false);
@@ -130,8 +145,8 @@ public sealed class LoadingProgressTests
                 Throws.InvalidOperationException);
             CheckLoadingState(false);
             Assert.That(main.SelectedTab, Is.SameAs(tab));
-            await CheckSymbolSelectionAsync(tab, path);
-            await CheckRepeatedBranchesAsync(tab, path);
+            await CheckSymbolSelectionAsync(tab);
+            await CheckRepeatedBranchesAsync(tab);
             await CheckTabHeadersAsync(main, tab, path);
         }
         finally
@@ -139,17 +154,16 @@ public sealed class LoadingProgressTests
             Settings.Default.ShowStatusBar = showStatusBar;
             Settings.Default.RecursiveAnalysisByDefault = recursive;
             Settings.Default.InfiniteDepth = unlimited;
-            Directory.Delete(directory, recursive: true);
         }
     }
 
-    private static async Task CheckSymbolSelectionAsync(DependencyWindow tab, string path)
+    private async Task CheckSymbolSelectionAsync(DependencyWindow tab)
     {
-        ManagedTestImage.Write(path, Machine.Amd64, imports: ["Native.dll"]);
-        File.Copy(TestEnvironment.TestDataPath("DevicePairingFolder.dll"), Path.Combine(Path.GetDirectoryName(path), "Native.dll"));
+        WriteModule("Root.dll", "Native.dll");
+        File.Copy(TestEnvironment.TestDataPath("DevicePairingFolder.dll"), TempPath("Native.dll"));
         await tab.InitializeViewAsync();
-        var root = tab.DllTreeView.Items.Cast<ModuleTreeViewItem>().Single();
-        var child = root.Items.Cast<ModuleTreeViewItem>().Single();
+        var root = tab.Roots.Single();
+        var child = root.Children.Single();
         var before = tab.Modules.Cast<DisplayModuleInfo>().ToArray();
 
         tab.ModulesList.SelectedItem = child.ListEntry;
@@ -161,9 +175,14 @@ public sealed class LoadingProgressTests
 
         tab.ModulesList.SelectedItem = child.ListEntry;
         tab.DllTreeView.Measure(new Size(900, 600));
+        var rootItem = (TreeViewItem)tab.DllTreeView.ItemContainerGenerator.ContainerFromItem(root);
+        Assert.That(rootItem.IsExpanded, Is.True);
+        var childItem = (TreeViewItem)rootItem.ItemContainerGenerator.ContainerFromItem(child);
+        Assert.That(childItem.HasItems, Is.True, "An undiscovered branch needs an expander.");
         root.IsSelected = true;
+        Assert.That(tab.DllTreeView.SelectedItem, Is.SameAs(root));
         Assert.That(tab.ExportList.Items, Is.Empty);
-        tab.ModulesList.RaiseEvent(new KeyboardFocusChangedEventArgs(Keyboard.PrimaryDevice, 0, root, tab.ModulesList)
+        tab.ModulesList.RaiseEvent(new KeyboardFocusChangedEventArgs(Keyboard.PrimaryDevice, 0, rootItem, tab.ModulesList)
         {
             RoutedEvent = Keyboard.GotKeyboardFocusEvent
         });
@@ -172,29 +191,63 @@ public sealed class LoadingProgressTests
         Assert.That(child.ChildrenLoaded, Is.False);
         Assert.That(child.IsExpanded, Is.False);
 
-        child.IsExpanded = true;
+        CheckGrids(tab);
+        tab.Modules.SortDescriptions.Add(new SortDescription(nameof(DisplayModuleInfo.ModuleName), ListSortDirection.Ascending));
+        childItem.SetCurrentValue(TreeViewItem.IsExpandedProperty, true);
+        Assert.That(child.IsExpanded, Is.True);
         Assert.That(child.ChildrenLoaded, Is.True);
         Assert.That(tab.Modules.Count, Is.GreaterThan(before.Length));
+        Assert.That(tab.Modules.Cast<DisplayModuleInfo>().Select(row => row.ModuleName), Is.Ordered);
+        Assert.That(childItem.Items.Cast<ModuleTreeNode>(), Is.EqualTo(child.Children));
+
+        tab.CollapseAllNodesCommand.Execute(null);
+        tab.FindModuleInTreeCommand.Execute(child.ListEntry);
+        Assert.That(rootItem.IsExpanded, Is.True);
+        Assert.That(tab.DllTreeView.SelectedItem, Is.SameAs(child));
+        Assert.That(child.IsExpanded, Is.False);
     }
 
-    private static async Task CheckRepeatedBranchesAsync(DependencyWindow tab, string path)
+    private static void CheckGrids(DependencyWindow tab)
     {
-        ManagedTestImage.Write(path, Machine.Amd64, references: ["Left", "Right"]);
-        foreach (var name in new[] { "Left", "Right" })
-            ManagedTestImage.Write(Path.Combine(Path.GetDirectoryName(path), name + ".dll"), Machine.Amd64, references: ["Shared"]);
-        ManagedTestImage.Write(Path.Combine(Path.GetDirectoryName(path), "Shared.dll"), Machine.Amd64, references: ["Root", "Missing"]);
+        foreach (var grid in new DependencyGrid[] { tab.ImportList, tab.ExportList, tab.ModulesList })
+        {
+            Assert.That(grid.IsReadOnly, Is.True);
+            Assert.That(grid.Columns.All(column => column.CanUserSort && column.SortMemberPath.Length > 0), Is.True);
+        }
+        var checksum = tab.ModulesList.Columns.Single(column => Equals(column.Header, "Checksum"));
+        Assert.That(checksum.SortMemberPath, Is.EqualTo(nameof(DisplayModuleInfo.Checksum)));
+        Assert.That(tab.Roots.Single().Module.ChecksumText, Does.EndWith("(incorrect)"));
+
+        var pane = (GridPane)tab.ExportList.Parent;
+        pane.ApplyTemplate();
+        pane.FindCommand.Execute(null);
+        var box = FindVisual<TextBox>(pane, "SearchBox");
+        box.Text = "DllGetClassObject";
+        box.GetBindingExpression(TextBox.TextProperty).UpdateSource();
+        Assert.That(tab.ExportList.Items, Has.Count.EqualTo(1));
+        pane.ClearFilterCommand.Execute(null);
+        Assert.That(tab.ExportList.Items, Has.Count.EqualTo(2));
+        Assert.That(box.Text, Is.Empty);
+    }
+
+    private async Task CheckRepeatedBranchesAsync(DependencyWindow tab)
+    {
+        WriteAssembly("Root", "Left", "Right");
+        WriteAssembly("Left", "Shared");
+        WriteAssembly("Right", "Shared");
+        WriteAssembly("Shared", "Root", "Missing");
         await tab.InitializeViewAsync();
-        var root = tab.DllTreeView.Items.Cast<ModuleTreeViewItem>().Single();
-        var left = (ModuleTreeViewItem)root.Items[0];
-        var right = (ModuleTreeViewItem)root.Items[1];
+        var root = tab.Roots.Single();
+        var left = root.Children[0];
+        var right = root.Children[1];
 
         // Discover the right-hand occurrence first, then analyze the repeated one.
         right.IsExpanded = true;
-        var first = right.Items.Cast<ModuleTreeViewItem>().Single();
+        var first = right.Children.Single();
         left.IsExpanded = true;
-        var repeated = left.Items.Cast<ModuleTreeViewItem>().Single();
+        var repeated = left.Children.Single();
         Assert.That(repeated.ListEntry, Is.SameAs(first.ListEntry));
-        Assert.That(repeated.HasItems, Is.True);
+        Assert.That(repeated.Children, Is.Null);
         Assert.That(tab.RecursiveAnalysisCommand.CanExecute(repeated), Is.True);
         await tab.RecursiveAnalysisCommand.ExecuteAsync(repeated);
         Assert.That(repeated.ChildrenLoaded, Is.True);
@@ -207,10 +260,10 @@ public sealed class LoadingProgressTests
         Assert.That(first.Dependencies, Is.SameAs(repeated.Dependencies));
         foreach (var branch in new[] { first, repeated })
         {
-            var cycle = branch.Items.Cast<ModuleTreeViewItem>().Single(item => item.IsCycle);
+            var cycle = branch.Children.Single(item => item.IsCycle);
             Assert.That(cycle.ListEntry, Is.SameAs(root.ListEntry));
             Assert.That(cycle.ParentModule, Is.SameAs(branch));
-            Assert.That(cycle.Items, Is.Empty);
+            Assert.That(cycle.Children, Is.Empty);
             Assert.That(tab.RecursiveAnalysisCommand.CanExecute(cycle), Is.False);
         }
     }

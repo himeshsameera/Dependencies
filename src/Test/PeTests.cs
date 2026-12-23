@@ -7,7 +7,7 @@ namespace Dependencies.Test;
 
 [TestFixture]
 [Parallelizable(ParallelScope.All)]
-public sealed class PeTests
+public sealed class PeTests : ModuleTestFixture
 {
     [Test]
     public void ReadsThePe32ImageBaseAndKeepsImportsAfterUnmapping()
@@ -87,20 +87,13 @@ public sealed class PeTests
         BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(name), 1);
         BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(name + 4), -1);
 
-        var path = Path.GetTempFileName();
-        try
-        {
-            File.WriteAllBytes(path, bytes);
-            using var file = File.OpenRead(path);
-            using var reader = new ClrPh.PeReader(file, false);
-            Assert.That(reader.GetManifest(), Is.Empty);
-            Assert.That(reader.GetManifest(1), Is.Empty);
-            Assert.That(reader.GetManifest(2), Is.Not.Empty);
-        }
-        finally
-        {
-            File.Delete(path);
-        }
+        var path = TempPath("Modified.exe");
+        File.WriteAllBytes(path, bytes);
+        using var file = File.OpenRead(path);
+        using var reader = new ClrPh.PeReader(file, false);
+        Assert.That(reader.GetManifest(), Is.Empty);
+        Assert.That(reader.GetManifest(1), Is.Empty);
+        Assert.That(reader.GetManifest(2), Is.Not.Empty);
     }
 
     [Test]
@@ -114,19 +107,12 @@ public sealed class PeTests
         var resources = pe.PEHeaders.PEHeader.ResourceTableDirectory;
         var (type, _, language, data) = ManifestTestImage.Offsets(bytes, pe);
 
-        var path = Path.GetTempFileName();
-        try
-        {
-            Check(type + 4, int.MinValue | (resources.Size - 4)); // Truncated name directory.
-            Check(language + 4, resources.Size - 4); // Truncated data entry.
-            Check(data, 0); // No section contains this RVA.
-            Check(data + 4, bytes.Length); // The payload would extend past the file.
-            Check(data + 4, -1); // The unsigned size cannot fit the UTF-8 decoder's length.
-        }
-        finally
-        {
-            File.Delete(path);
-        }
+        var path = TempPath("Modified.exe");
+        Check(type + 4, int.MinValue | (resources.Size - 4)); // Truncated name directory.
+        Check(language + 4, resources.Size - 4); // Truncated data entry.
+        Check(data, 0); // No section contains this RVA.
+        Check(data + 4, bytes.Length); // The payload would extend past the file.
+        Check(data + 4, -1); // The unsigned size cannot fit the UTF-8 decoder's length.
 
         void Check(int offset, int value)
         {
@@ -145,26 +131,19 @@ public sealed class PeTests
     [Test]
     public void ReportsUnreadableImportsWhileKeepingOtherSymbols()
     {
-        var path = Path.GetTempFileName();
-        try
-        {
-            ImportTestImage.WriteWithUnreadableImport(path);
-            var image = PeSnapshot.Read(path, PeReadOptions.Imports);
-            var descriptor = image.Imports[0];
-            Assert.That(descriptor.GetUnreadableEntryCount(), Is.EqualTo(1));
-            Assert.That(descriptor.NumberOfEntries, Is.EqualTo(descriptor.ImportList.Count + 1));
-            Assert.That(descriptor.ImportList.Select(import => import.Name), Does.Contain("EventRegister"));
+        var path = TempPath("Modified.exe");
+        ImportTestImage.WriteWithUnreadableImport(path);
+        var image = PeSnapshot.Read(path, PeReadOptions.Imports);
+        var descriptor = image.Imports[0];
+        Assert.That(descriptor.GetUnreadableEntryCount(), Is.EqualTo(1));
+        Assert.That(descriptor.NumberOfEntries, Is.EqualTo(descriptor.ImportList.Count + 1));
+        Assert.That(descriptor.ImportList.Select(import => import.Name), Does.Contain("EventRegister"));
 
-            var result = new DependencyResult(image);
-            var target = PeSnapshot.Read(Path.Combine(Environment.SystemDirectory, descriptor.Name), PeReadOptions.Exports);
-            var module = new Dependency(descriptor.Name, ModuleResolution.Resolved(target, ModuleSearchStrategy.WellKnownDlls));
-            result.AddNativeImport(module, [descriptor]);
-            Assert.That(result.Error, Does.Contain("unreadable").IgnoreCase);
-            Assert.That(module.Flags.HasFlag(ModuleFlag.UnreadableImports), Is.True);
-        }
-        finally
-        {
-            File.Delete(path);
-        }
+        var result = new DependencyResult(image);
+        var target = PeSnapshot.Read(Path.Combine(Environment.SystemDirectory, descriptor.Name), PeReadOptions.Exports);
+        var module = new Dependency(descriptor.Name, ModuleResolution.Resolved(target, ModuleSearchStrategy.WellKnownDlls));
+        result.AddNativeImport(module, [descriptor]);
+        Assert.That(result.Error, Does.Contain("unreadable").IgnoreCase);
+        Assert.That(module.Flags.HasFlag(ModuleFlag.UnreadableImports), Is.True);
     }
 }

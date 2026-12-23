@@ -10,13 +10,6 @@ It is a great tool for finding which DLLs are needed by a specific executable.<b
 * Support of api set schema redirection since 1.5
 * Checks between Api Imports and Exports.
 * Partial support for side-by-side (SxS) assembly resolution, including private and shared assemblies.
-* Managed assembly and P/Invoke dependency analysis. Modern .NET shared frameworks are selected by hostfxr.
-
-When you open a DLL directly, Dependencies uses the DLL's own runtime configuration or the default for its SDK or shared framework.
-It doesn't scan nearby applications' manifests. To see how a particular application resolves the DLL, open the application instead.
-
-In the GUI, expand a module to discover its dependencies. Selecting a module only updates the import and export panes.
-You can expand the same module independently in different branches. Circular dependencies appear as leaves.
 
 ## History of this fork
 The `Dependencies` tool was originally developed by [lucasg/Dependencies](https://github.com/lucasg/Dependencies).<br>
@@ -25,8 +18,7 @@ This fork aims to fix bugs and keep the tool working.
 
 ## How to install
 * Download and extract the binaries from the [latest release](https://github.com/himeshsameera/Dependencies/releases)
-* Use`DependenciesGui.exe` to run the GUI
-* Use `Dependencies.exe` to use it from a console (run `Dependencies.exe -help` to get the usage information)
+* Run `DependenciesGui.exe` for the GUI or `Dependencies.exe` for the console.
 
 ### Alternative: install via winget
 You can also install this program via winget

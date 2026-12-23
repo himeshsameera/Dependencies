@@ -9,6 +9,7 @@ public abstract class ModuleTestFixture
     // TestEnvironment gives each parallel test its own fixture instance.
     private DirectoryInfo temporaryDirectory;
     protected string TempDirectory => (temporaryDirectory ??= Directory.CreateTempSubdirectory("Dependencies.")).FullName;
+    protected string TempPath(string name) => Path.Combine(TempDirectory, name);
 
     [TearDown]
     public void CleanUp() => temporaryDirectory?.Delete(recursive: true);
@@ -19,8 +20,15 @@ public abstract class ModuleTestFixture
 
     protected string WriteModule(string name, Machine architecture, params string[] imports)
     {
-        var path = Path.Combine(TempDirectory, name);
+        var path = TempPath(name);
         ManagedTestImage.Write(path, architecture, imports: imports);
+        return path;
+    }
+
+    protected string WriteAssembly(string name, params string[] references)
+    {
+        var path = TempPath(name + ".dll");
+        ManagedTestImage.Write(path, Machine.Amd64, references: references);
         return path;
     }
 

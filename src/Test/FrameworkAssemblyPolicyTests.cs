@@ -7,23 +7,11 @@ namespace Dependencies.Test;
 
 [TestFixture]
 [Parallelizable(ParallelScope.All)]
-public sealed class FrameworkAssemblyPolicyTests
+public sealed class FrameworkAssemblyPolicyTests : ModuleTestFixture
 {
-    private DirectoryInfo directory;
-    private string host;
-
-    [SetUp]
-    public void SetUp()
-    {
-        directory = Directory.CreateTempSubdirectory("Dependencies.");
-        host = Path.Combine(directory.FullName, "Host.exe");
-    }
-
-    [TearDown]
-    public void TearDown() => directory.Delete(recursive: true);
-
     private PeSnapshot Resolve(AssemblyName requested)
     {
+        var host = TempPath("Host.exe");
         ManagedTestImage.Write(host, Machine.Amd64, major: 4, references: ["mscorlib"], strongReferences: [requested]);
         var cache = new BinaryCache();
         var root = cache.GetBinary(host);
@@ -59,7 +47,7 @@ public sealed class FrameworkAssemblyPolicyTests
         const string filename = "Microsoft.Data.Entity.Build.Tasks.dll";
         var root = Directory.GetParent(TestEnvironment.FrameworkDirectory("Framework64")).FullName;
         var source = Path.Combine(root, "v3.5", filename);
-        var local = Path.Combine(directory.FullName, filename);
+        var local = TempPath(filename);
         if (File.Exists(source))
             File.Copy(source, local);
 
