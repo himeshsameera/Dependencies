@@ -3,24 +3,11 @@
 #include "ApiSet.h"
 #include "PeReader.h"
 #include "SymbolDemangler.h"
-#include <phnative.h>
 #include <ntpsapi.h>
 
 namespace Dependencies::ClrPh {
 
 using namespace System;
-using namespace System::Collections::Generic;
-
-inline BOOLEAN NTAPI AddKnownDll(PPH_STRINGREF name, PPH_STRINGREF type, PVOID context)
-{
-    static WCHAR section[] = L"Section";
-    if (PhEqualStringRef2(type, section, TRUE))
-    {
-        auto result = *static_cast<List<String^>^*>(context);
-        result->Add(gcnew String(name->Buffer, 0, static_cast<int>(name->Length / sizeof(WCHAR))));
-    }
-    return TRUE;
-}
 
 public ref class Phlib abstract sealed
 {
@@ -29,29 +16,6 @@ public:
     {
         static const bool initialized = NT_SUCCESS(PhInitializePhLib());
         return initialized;
-    }
-
-    static List<String^>^ GetKnownDlls(bool wow64)
-    {
-        auto result = gcnew List<String^>();
-        UNICODE_STRING name;
-        RtlInitUnicodeString(&name, wow64 ? L"\\KnownDlls32" : L"\\KnownDlls");
-        OBJECT_ATTRIBUTES attributes;
-        InitializeObjectAttributes(&attributes, &name, 0, nullptr, nullptr);
-
-        HANDLE handle;
-        if (!InitializePhLib() || !NT_SUCCESS(NtOpenDirectoryObject(&handle, DIRECTORY_QUERY, &attributes)))
-            return result;
-
-        try
-        {
-            PhEnumDirectoryObjects(handle, AddKnownDll, &result);
-        }
-        finally
-        {
-            NtClose(handle);
-        }
-        return result;
     }
 
     static ApiSetSchema^ GetApiSetSchema()

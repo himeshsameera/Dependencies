@@ -120,6 +120,7 @@ public sealed class BinaryCacheTests : ModuleTestFixture
         ManagedTestImage.Write(part, references: ["Second"], imports: ["version.dll"], netmodule: true);
 
         var image = cache.GetBinary(host);
+        var standalone = PeSnapshot.Read(host);
         File.Delete(host);
         File.Delete(part);
         Assert.That(image.AssemblyFiles.Select(file => Path.GetFileName(file.Filepath)),
@@ -127,6 +128,7 @@ public sealed class BinaryCacheTests : ModuleTestFixture
         Assert.That(image.AssemblyFiles[0].Module, Is.Null);
         Assert.That(image.AssemblyFiles[1].Module, Is.SameAs(cache.GetBinary(part)));
         Assert.That(image.AssemblyReferences.Select(r => r.Name), Is.EqualTo(new[] { "First", "Second" }));
+        Assert.That(standalone.AssemblyReferences, Is.EqualTo(image.AssemblyReferences));
         Assert.That(image.ExternalModules, Is.EqualTo(new[] { "user32.dll", "version.dll" }));
         Assert.That(cache.GetBinary(part)?.ModuleReferences.Single(), Is.EqualTo("version.dll"));
     }
@@ -143,6 +145,22 @@ public sealed class BinaryCacheTests : ModuleTestFixture
         Assert.That(cache.GetBinary(second).AssemblyReferences.Single().Name, Is.EqualTo("B"));
         Assert.That(cache.GetBinary(first).AssemblyFiles.Single().Module, Is.Null);
         Assert.That(cache.GetBinary(second).AssemblyFiles.Single().Module, Is.Null);
+    }
+
+    [Test]
+    public void AssemblyRejectedAsNetmoduleReadsItsOwnPartsWhenRequestedDirectly()
+    {
+        var host = TempPath("Host.dll");
+        var other = TempPath("Other.dll");
+        ManagedTestImage.Write(host, files: [("Other.dll", true)]);
+        ManagedTestImage.Write(other, files: [("Part.netmodule", true)]);
+
+        Assert.That(cache.GetBinary(host).AssemblyFiles.Single().Module, Is.Null);
+
+        // Other.dll is cached, but its own File rows must not have been followed yet.
+        File.Delete(other);
+        ManagedTestImage.Write(TempPath("Part.netmodule"), references: ["Library"], netmodule: true);
+        Assert.That(cache.GetBinary(other).AssemblyReferences.Single().Name, Is.EqualTo("Library"));
     }
 
     [Test]

@@ -45,7 +45,7 @@ public sealed class PeSnapshot
     // Metadata dumps include all readable parts. Dependency resolution filters them for the host.
     public IReadOnlyList<ManagedAssemblyReference> AssemblyReferences => GetAssemblyReferences(null);
     public IReadOnlyList<string> ModuleReferences => GetReferences(null, image => image.moduleReferences);
-    public IReadOnlyList<ManagedAssemblyFile> AssemblyFiles => assemblyFiles?.Value ?? [];
+    public IReadOnlyList<ManagedAssemblyFile> AssemblyFiles { get; private set; } = [];
 
     internal string IsolationAwareManifest { get; }
     internal AssemblyIdentity StrongName { get; }
@@ -57,8 +57,8 @@ public sealed class PeSnapshot
         reference => reference.Name.Equals("mscorlib", StringComparison.OrdinalIgnoreCase))?.Version;
     private readonly IReadOnlyList<ManagedAssemblyReference> assemblyReferences = [];
     private readonly IReadOnlyList<string> moduleReferences = [];
-    private readonly Lazy<IReadOnlyList<ManagedAssemblyFile>> assemblyFiles;
-    private string DefaultProcessor => assemblyFiles == null ? Processor : FindPe.GetTargetProcessor(this);
+    private List<string> pendingModulePaths;
+    private string DefaultProcessor => AssemblyFiles.Count == 0 ? Processor : FindPe.GetTargetProcessor(this);
 
     public bool SupportsProcessor(string processor, bool allowAnyCpu) =>
         Processor == processor || (processor == "amd64" && Properties.IsArm64X) || (allowAnyCpu && IsAnyCpu);
@@ -75,7 +75,7 @@ public sealed class PeSnapshot
     private IReadOnlyList<T> GetReferences<T>(string processor, Func<PeSnapshot, IReadOnlyList<T>> select)
     {
         var own = select(this);
-        if (assemblyFiles == null)
+        if (AssemblyFiles.Count == 0)
             return own;
 
         var references = new List<T>(own);
@@ -89,18 +89,19 @@ public sealed class PeSnapshot
 
     public static PeSnapshot Read(string path, PeReadOptions options = PeReadOptions.Full)
     {
-        var image = ReadFile(path, options, null);
-        image?.ReadModules();
+        var image = ReadFile(path, options);
+        if (image?.pendingModulePaths != null)
+            image.ReadModules(new BinaryCache(options));
         return image;
     }
 
-    internal static PeSnapshot ReadFile(string path, PeReadOptions options, BinaryCache cache)
+    internal static PeSnapshot ReadFile(string path, PeReadOptions options)
     {
         try
         {
             using var stream = File.OpenRead(path);
             using var reader = new PeReader(stream, options.HasFlag(PeReadOptions.VerifyChecksum));
-            return reader.Properties == null ? null : new PeSnapshot(stream, reader, options, cache);
+            return reader.Properties == null ? null : new PeSnapshot(stream, reader, options);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -109,7 +110,7 @@ public sealed class PeSnapshot
         }
     }
 
-    private PeSnapshot(FileStream stream, PeReader reader, PeReadOptions options, BinaryCache cache)
+    private PeSnapshot(FileStream stream, PeReader reader, PeReadOptions options)
     {
         Filepath = stream.Name;
         Properties = reader.Properties;
@@ -141,20 +142,22 @@ public sealed class PeSnapshot
         assemblyReferences = metadata.AssemblyReferences.AsReadOnly();
         moduleReferences = metadata.ModuleReferences.AsReadOnly();
         if (metadata.AssemblyFiles.Count > 0)
-            assemblyFiles = new(() => ReadModules(metadata, cache ?? new BinaryCache(options)), isThreadSafe: false);
+            pendingModulePaths = metadata.AssemblyFiles;
     }
 
-    // Both entry points snapshot the files before exposing the assembly.
-    internal void ReadModules() => _ = assemblyFiles?.Value;
-
-    private static IReadOnlyList<ManagedAssemblyFile> ReadModules(ManagedMetadata metadata, BinaryCache cache)
+    // Both entry points resolve File rows once, after closing the assembly file.
+    internal void ReadModules(BinaryCache cache)
     {
-        var files = new List<ManagedAssemblyFile>();
-        foreach (var path in metadata.AssemblyFiles)
+        if (pendingModulePaths == null)
+            return;
+
+        var files = new List<ManagedAssemblyFile>(pendingModulePaths.Count);
+        foreach (var path in pendingModulePaths)
         {
             var part = cache.GetSingleFile(path) is { IsNetmodule: true } module ? module : null;
             files.Add(new(path, part));
         }
-        return files.AsReadOnly();
+        AssemblyFiles = files.AsReadOnly();
+        pendingModulePaths = null;
     }
 }

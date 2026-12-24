@@ -7,5 +7,7 @@
     <InternalsVisibleTo Include="Test" />
     <ProjectReference Include="..\ClrPhlib\ClrPhlib.vcxproj" />
     <ProjectReference Include="..\ThirdPartyCode\LibSxS.csproj" />
+    <PackageReference Include="NtApiDotNet" Version="1.1.33" />
+    <PackageReference Include="System.DirectoryServices" Version="11.0.1" />
   </ItemGroup>
 </Project>

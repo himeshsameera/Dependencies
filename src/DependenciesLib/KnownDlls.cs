@@ -1,4 +1,4 @@
-using Dependencies.ClrPh;
+using NtApiDotNet;
 using System.Collections.Frozen;
 
 namespace Dependencies;
@@ -6,12 +6,23 @@ namespace Dependencies;
 /// <summary>DLL names from the live Windows object directories, including sections absent from the registry.</summary>
 public static class KnownDlls
 {
-    private static readonly Lazy<FrozenSet<string>> NativeNames = new(() => Read(wow64: false));
-    private static readonly Lazy<FrozenSet<string>> Wow64Names = new(() => Read(wow64: true));
+    public static FrozenSet<string> Native { get; } = Read(@"\KnownDlls");
+    public static FrozenSet<string> Wow64 { get; } = Read(@"\KnownDlls32");
 
-    public static FrozenSet<string> Native => NativeNames.Value;
-    public static FrozenSet<string> Wow64 => Wow64Names.Value;
-
-    private static FrozenSet<string> Read(bool wow64) =>
-        Phlib.GetKnownDlls(wow64).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+    private static FrozenSet<string> Read(string path)
+    {
+        try
+        {
+            using var directory = NtDirectory.Open(path, null, DirectoryAccessRights.Query);
+            return directory.Query()
+                .Where(entry => entry.NtTypeName.Equals("Section", StringComparison.OrdinalIgnoreCase))
+                .Select(entry => entry.Name)
+                .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+        }
+        catch (NtException)
+        {
+            // The object directory may be unavailable, e.g. on systems without WOW64.
+            return FrozenSet.Create<string>(StringComparer.OrdinalIgnoreCase);
+        }
+    }
 }

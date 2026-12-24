@@ -9,7 +9,7 @@ public sealed class BinaryCache(PeReadOptions options = PeReadOptions.Full, stri
     public PeSnapshot GetBinary(string path)
     {
         var image = GetSingleFile(path);
-        image?.ReadModules();
+        image?.ReadModules(this);
         return image;
     }
 
@@ -41,7 +41,7 @@ public sealed class BinaryCache(PeReadOptions options = PeReadOptions.Full, stri
             readOptions &= string.Equals(fullPath, manifestPath, StringComparison.OrdinalIgnoreCase)
                 ? ~PeReadOptions.IsolationAwareManifest : ~PeReadOptions.Manifest;
 
-        var image = PeSnapshot.ReadFile(fullPath, readOptions, this);
+        var image = PeSnapshot.ReadFile(fullPath, readOptions);
         if (image != null)
             binaries.Add(fullPath, image);
         return image;
