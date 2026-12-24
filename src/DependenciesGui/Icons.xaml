@@ -3,6 +3,7 @@
                     xmlns:local="clr-namespace:Dependencies"
                     xmlns:svg="http://sharpvectors.codeplex.com/svgc/">
   <svg:SvgImageExtension x:Key="ApplicationIcon" Source="Icons/ApplicationConnectionDiagram.svg" AppName="DependenciesGui" />
+  <svg:SvgImageExtension x:Key="CloseIcon" Source="Icons/Close.svg" AppName="DependenciesGui" />
   <svg:SvgImageExtension x:Key="TreeViewIcon" Source="Icons/TreeView.svg" AppName="DependenciesGui" />
 
   <svg:SvgImageExtension x:Key="{x:Static local:IconKind.Executable}" Source="Icons/Win32Application.svg" AppName="DependenciesGui" />

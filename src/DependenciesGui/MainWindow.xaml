@@ -28,10 +28,12 @@
         </StackPanel.InputBindings>
         <TextBlock Text="{Binding}" ToolTip="{Binding}" MaxWidth="240"
                    TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-        <Button x:Name="CloseButton" Margin="8,0,0,0" Content="×" MinWidth="20"
+        <Button x:Name="CloseButton" Margin="4,0,0,0" MinWidth="10"
                 ToolTip="Close tab" AutomationProperties.Name="Close tab"
                 Command="{Binding DataContext.CloseTabCommand, RelativeSource={RelativeSource AncestorType=TabControl}}"
-                CommandParameter="{Binding RelativeSource={RelativeSource AncestorType=TabItem}}" />
+                CommandParameter="{Binding RelativeSource={RelativeSource AncestorType=TabItem}}">
+          <Image Source="{StaticResource CloseIcon}" Width="8" Height="8" />
+        </Button>
       </StackPanel>
     </DataTemplate>
   </Window.Resources>

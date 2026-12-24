@@ -11,9 +11,11 @@
             <DockPanel x:Name="SearchBar" DockPanel.Dock="Bottom" Visibility="Collapsed"
                        DataContext="{TemplateBinding Content}">
               <Label Target="{Binding ElementName=SearchBox}">Search</Label>
-              <Button DockPanel.Dock="Right" Content="×" MinWidth="20"
+              <Button DockPanel.Dock="Right" MinWidth="20"
                       ToolTip="Clear search" AutomationProperties.Name="Clear search"
-                      Command="{Binding ClearFilterCommand, RelativeSource={RelativeSource TemplatedParent}}" />
+                      Command="{Binding ClearFilterCommand, RelativeSource={RelativeSource TemplatedParent}}">
+                <Image Source="{StaticResource CloseIcon}" Width="8" Height="8" />
+              </Button>
               <TextBox x:Name="SearchBox" VerticalContentAlignment="Center"
                        Text="{Binding FilterText, UpdateSourceTrigger=PropertyChanged, Delay=40}" />
             </DockPanel>
