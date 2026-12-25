@@ -6,8 +6,61 @@ namespace Dependencies.Test;
 
 [TestFixture]
 [Parallelizable(ParallelScope.All)]
-public sealed class SxsManifestTests
+public sealed class SxsManifestTests : ModuleTestFixture
 {
+    private const string Identity = "x86_microsoft.vc90.atl_1fc8b3b9a1e18e3b";
+
+    private string AddFusionManifest(string version, string language = "none")
+    {
+        var directory = Directory.CreateDirectory(TempPath($@"Fusion\{Identity}_{language}_abc\9.0\{version}"));
+        var path = Path.Combine(directory.FullName, $"{Identity}_{version}_{language}_def.manifest");
+        File.WriteAllText(path, "");
+        return path;
+    }
+
+    private SxsSearcher.ManifestLocation FindAtl(string language = null)
+    {
+        Directory.CreateDirectory(TempPath("Manifests"));
+        return SxsSearcher.FindManifest("x86", "Microsoft.VC90.ATL", "1fc8b3b9a1e18e3b", new Version(9, 0), language, TempDirectory);
+    }
+
+    [Test]
+    public void ResolvesFusionDllsBesideTheHighestMatchingManifest()
+    {
+        AddFusionManifest("9.0.1.9");
+        var expected = AddFusionManifest("9.0.1.10");
+        AddFusionManifest("9.0.2.0", "fr-FR");
+
+        var result = FindAtl();
+        Assert.That(result?.ManifestPath, Is.EqualTo(expected));
+        Assert.That(result.ContentDirectory, Is.EqualTo(Path.GetDirectoryName(expected)));
+    }
+
+    [Test]
+    public void ComparesVersionsAcrossMatchingFusionLanguages()
+    {
+        var english = AddFusionManifest("9.0.1.0", "en-US");
+        var french = AddFusionManifest("9.0.2.0", "fr-FR");
+
+        Assert.That(FindAtl("en-us")?.ManifestPath, Is.EqualTo(english));
+        Assert.That(FindAtl("*")?.ManifestPath, Is.EqualTo(french));
+        Assert.That(FindAtl(), Is.Null);
+    }
+
+    [Test]
+    public void PrefersTraditionalManifestEvenWhenFusionHasANewerVersion()
+    {
+        AddFusionManifest("9.0.2.0");
+        var directory = Directory.CreateDirectory(TempPath("Manifests"));
+        var assembly = $"{Identity}_9.0.1.0_none_abc";
+        var expected = Path.Combine(directory.FullName, assembly + ".manifest");
+        File.WriteAllText(expected, "");
+
+        var result = FindAtl();
+        Assert.That(result?.ManifestPath, Is.EqualTo(expected));
+        Assert.That(result.ContentDirectory, Is.EqualTo(TempPath(assembly)));
+    }
+
     [TestCase("schedsvc.dll.manifest.dcm", "schedsvc.dll.manifest")]
     [TestCase("schedsvc.dll.manifest", "schedsvc.dll.manifest")]
     [TestCase("with-declaration.manifest", "with-declaration.manifest")]
