@@ -92,10 +92,10 @@ public static class SxsManifest
                 (string)identity.Attribute("language"));
             if (manifest != null)
             {
-                var directory = Path.GetFileNameWithoutExtension(manifest);
+                var directory = Path.GetFileNameWithoutExtension(manifest.Manifest);
                 var local = Path.Combine(folder, executable + ".local", directory);
-                var content = Directory.Exists(local) ? local : Path.Combine(SxsSearcher.WinSxsDir, directory);
-                return ReadDependencies(manifest, content, executable, processor);
+                var content = Directory.Exists(local) ? local : manifest.Content;
+                return ReadDependencies(manifest.Manifest, content, executable, processor);
             }
         }
 
