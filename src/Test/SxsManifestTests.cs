@@ -26,7 +26,7 @@ public sealed class SxsManifestTests
 
         // The AMD64 Common Controls assembly may be absent on ARM64.
         const string prefix = "amd64_microsoft.windows.common-controls_6595b64144ccf1df_6.0.";
-        if (Directory.EnumerateFiles(SxsSearcher.WinSxsManifestDir, prefix + "*.manifest").Any())
+        if (Directory.EnumerateFiles(SxsSearcher.WinSxsManifestsDir, prefix + "*.manifest").Any())
         {
             var controls = entries.Single(entry => entry.Name.Equals("comctl32.dll", StringComparison.OrdinalIgnoreCase));
             Assert.That(controls.Path, Does.StartWith(Path.Combine(SxsSearcher.WinSxsDir, prefix)).IgnoreCase);

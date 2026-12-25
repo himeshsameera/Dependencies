@@ -28,7 +28,7 @@ public sealed class DependencyAnalysisTests : ModuleTestFixture
     public void ChecksTaskDialogIndirectAgainstTheImportingDllsCommonControlsVersion()
     {
         const string assembly = "amd64_microsoft.windows.common-controls_6595b64144ccf1df_6.0.";
-        if (!Directory.EnumerateFiles(SxsSearcher.WinSxsManifestDir, assembly + "*.manifest").Any())
+        if (!Directory.EnumerateFiles(SxsSearcher.WinSxsManifestsDir, assembly + "*.manifest").Any())
             Assert.Ignore("The AMD64 Common Controls 6 assembly is unavailable on this system.");
 
         var host = TempPath("Host.exe");
